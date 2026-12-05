@@ -66,7 +66,7 @@ Die genaue NC-Paketstruktur ist noch zu verifizieren.
 ```text
 ENSEMBLE/
 └── BASEBOX/
-    └── BLD285/
+    └── beta-2.2/
         ├── binmac/
         ├── binl64/
         ├── binrpi64/
@@ -80,7 +80,7 @@ ENSEMBLE/
 | `binrpi64` | Raspberry Pi |
 | `binnt64` | Windows |
 
-Die neue Basebox-Version wird in einem eigenen versionierten Verzeichnis abgelegt.
+Der Name des Basebox-Versionsverzeichnisses ist der vollständige Release-Tag. Im Beispiel lautet der Tag `beta-2.2`.
 
 ### Aktivierung
 
@@ -96,7 +96,7 @@ ENSEMBLE/
     └── ensemble-run.cmd.update
 ```
 
-In beiden vorbereiteten Launchern wird `BASEBOX_BUILD` auf das neue Versionsverzeichnis ausgerichtet. GeoPulse legt den Release-Tag im neuen Verzeichnis ab, bevor es die Launcher für die Aktivierung vorbereitet.
+GeoPulse verwendet den `versionTag` aus der Antwort der Update-API als Namen des neuen Basebox-Versionsverzeichnisses. In beiden vorbereiteten Launchern setzt GeoPulse `BASEBOX_BUILD` auf diesen Verzeichnisnamen.
 
 Beim nächsten Start übernehmen `ensemble.sh` beziehungsweise `ensemble.cmd` die vorbereiteten Launcher.
 
@@ -125,8 +125,8 @@ Die plattformspezifische Auswahl der Basebox-Binaries verbleibt in den vorhanden
 ### Start nach einem Update
 
 - Der interne GEOS-Neustart lädt den Loader direkt. Zur Aktivierung eines Updates muss der Benutzer PC/GEOS ganz beenden und den normalen Startweg erneut ausführen.
-- Wenn GeoPulse Basebox erkennt, fordert es den Benutzer auf, die Basebox-Sitzung zu beenden und vom Host aus neu zu starten. Beim mitgelieferten Paket übernimmt `ensemble.sh` oder `ensemble.cmd` zuerst ausstehende Basebox-Launcher. Danach startet Basebox im DOS-Gast `SETUP.BAT` und den GEOS-Loader.
-- Bei einem Start ohne erkannte Basebox-Schnittstelle fordert GeoPulse den Benutzer auf, PC/GEOS zu beenden und `SETUP.BAT` vor dem nächsten Start des GEOS-Loaders auszuführen.
+- Ist die DOS-Umgebungsvariable `BASEBOX_RELEASE_TAG` gesetzt, fordert GeoPulse den Benutzer auf, die Basebox-Sitzung zu beenden und vom Host aus neu zu starten. Beim mitgelieferten Paket übernimmt `ensemble.sh` oder `ensemble.cmd` zuerst ausstehende Basebox-Launcher. Danach startet Basebox im DOS-Gast `SETUP.BAT` und den GEOS-Loader.
+- Fehlt `BASEBOX_RELEASE_TAG`, verwendet GeoPulse den nativen DOS-Ablauf. Der Benutzer beendet PC/GEOS und führt `SETUP.BAT` vor dem nächsten Start des GEOS-Loaders aus.
 
 ### Grundsätze
 
@@ -190,14 +190,12 @@ Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulege
 - `GACT.BAT` kopiert `SETUP/ACTIVATE/VERSION.TXT` ins Ensemble-Hauptverzeichnis. Der generierte Kopierbefehl steht vor dem Schreiben von `GFS.INI`. Wenn dieser letzte Schritt fehlschlägt, kann die Versionsdatei bereits die neue PC/GEOS-Version melden.
 - `Tools/build/build/var.pl` verwendet den DOS-Verzeichnisnamen aus der Build-Variable `versionTag` für die Zeile `PC/GEOS Build`. Es entfernt ein führendes `BLD`. Dieser Wert kann vom Release-Tag der Update-API abweichen.
 - `pack-ensemble.sh:add_basebox_version` ergänzt die PC/GEOS-Aktivierungsdatei um die Buildnummer aus dem mitgelieferten Basebox-Verzeichnis. Die Zeile beschreibt das Paket zum Zeitpunkt der Paketierung. Die aktuelle Funktion verwendet bei `^BLD([0-9]+)$` korrekt `BASH_REMATCH[1]`. Der frühere Test `Tests/version.pl` wurde aus dem Packaging-Repository entfernt.
-- `HostIfDetect(HIF_API_HOST)` prüft die Basebox-Kennung und liefert die Version der Host-Schnittstelle. Dieser Rückgabewert enthält keine Basebox-Buildnummer.
 - Die beschreibbare Benutzerdatei `GEOS.INI` oder `GEOSEC.INI` verweist auf `GFS.INI`. GSetup setzt dort die Pfade zum GFS-Abbild und zum mitgelieferten `BOOT/NET.INI` oder `BOOT/NETEC.INI`. Der bestehende Eintrag `[system] version = 4.100` in `NET.INI` ist ein Festwert. Der Kernel verwendet ihn bei der Berechnung der CPU-Geschwindigkeit.
 
 ### Laufzeitumgebung erkennen
 
-- GeoPulse muss zwischen einem Start in Basebox und einem Start ohne Basebox unterscheiden. Es ruft dazu `HostIfDetect(HIF_API_HOST)` auf. Die Funktion prüft die Basebox-Kennung. Ein Wert größer als null bestätigt eine Basebox-Sitzung, auch ohne Startdaten des Paket-Launchers.
-- Bei einem Rückgabewert von null verwendet GeoPulse den DOS-Ablauf. Das gilt für direktes DOS und DOSEMU. Eine Basebox ohne verfügbare HostIF-Schnittstelle kann GeoPulse auf diesem Weg nicht erkennen.
-- Die Startdaten des Paket-Launchers enthalten den Basebox-Release-Tag. Die Erkennung der Laufzeitumgebung kommt ohne diese Daten aus.
+- GeoPulse liest die DOS-Umgebungsvariable `BASEBOX_RELEASE_TAG` mit `SysGetDosEnvironment`. Ist sie gesetzt, gilt die Sitzung als Basebox-Start. Ihr Wert ist der Basebox-Release-Tag für die Anzeige und den Vergleich mit dem Server.
+- Fehlt die Variable, behandelt GeoPulse die Sitzung als nativen DOS-Start und prüft nur PC/GEOS. Das gilt auch für eine Basebox, die ohne die Variable gestartet wurde. Ist die Variable vorhanden, aber der Tag ungültig, bleibt die Basebox-Version unbekannt und GeoPulse bietet für Basebox kein Update an.
 
 ### PC/GEOS-Release-Tag
 
@@ -214,9 +212,9 @@ Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulege
 ### Basebox-Release-Tag
 
 - `pcgeos-packaging/pack-ensemble.sh` übernimmt beim Paketieren den Tag aus `BASEBOX_RELEASE_TAG`. Fehlt die Variable, ermittelt das Skript den passenden Tag aus den Release-Metadaten für diesen Basebox-Build auf dem Packaging-Host.
-- Der Release-Tag gehört zur Basebox-Installation und liegt im Stamm des Buildverzeichnisses. Als Dateiname ist `RELEASE.TAG` vorgesehen, zum Beispiel `BASEBOX/BLD285/RELEASE.TAG`. Die Datei enthält den vollständigen Tag. Beim Paketieren schreibt das Packaging den Tag dorthin. Bei einem Basebox-Update übernimmt GeoPulse den `versionTag` aus der Antwort der Update-API in das neue Buildverzeichnis des geprüften Pakets.
-- `ensemble-run.sh` und `ensemble-run.cmd` bestimmen aus `BASEBOX_BUILD` den Pfad zur Basebox-Datei, die sie ausführen. Sie lesen den Release-Tag aus genau dem Buildverzeichnis dieses Pfads. So passt der Tag auch dann zum gestarteten Build, wenn der Host mit `BASEBOX_BUILD` ein anderes Verzeichnis auswählt.
-- Der Launcher setzt vor `LOADER.EXE` die DOS-Umgebungsvariable `BASEBOX_RELEASE_TAG` auf den gelesenen Tag. GeoPulse liest ihn mit `SysGetDosEnvironment`. Fehlt ein gültiger Tag im ausgewählten Buildverzeichnis, bleibt der Wert für die Sitzung unbekannt.
+- Das Packaging verwendet diesen Tag als Namen des installierten Verzeichnisses unter `BASEBOX/`. GeoPulse verwendet für dieselbe Aufgabe den `versionTag` des geprüften Updates. Vor der Verwendung muss der Tag als einzelner Verzeichnisname und als Wert einer DOS-Umgebungsvariablen gültig sein.
+- `ensemble-run.sh` und `ensemble-run.cmd` bestimmen aus `BASEBOX_BUILD` den Pfad zur Basebox-Datei, die sie ausführen. Der Name des Versionsverzeichnisses in diesem Pfad liefert den Release-Tag. Aus `BASEBOX/beta-2.2/binl64/basebox` ergibt sich der Tag `beta-2.2`. Das gilt auch, wenn der Host mit `BASEBOX_BUILD` ein anderes Verzeichnis auswählt.
+- Der Launcher setzt vor `LOADER.EXE` die DOS-Umgebungsvariable `BASEBOX_RELEASE_TAG` auf diesen Namen. Enthält der Pfad keine Release-Kennung, etwa bei einem alten Verzeichnis wie `BLD285`, bleibt die Variable in der DOS-Sitzung ungesetzt.
 - Basebox-Release-Tags bleiben bei Basebox. Die PC/GEOS-Distribution enthält keine Basebox-Versionsdaten. `ENSEMBLE/VERSION.TXT` dient der Anzeige für Menschen.
 
 ### Release-Tags anzeigen
