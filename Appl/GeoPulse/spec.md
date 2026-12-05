@@ -8,19 +8,19 @@
 
 ### Endpoints
 
-- PC/GEOS: `https://service.bluewaysw.de/pcgeos/update/latest?channel=XYZ`
-- Basebox: `https://service.bluewaysw.de/pcgeos-basebox/update/latest?channel=XYZ`
+- PC/GEOS: `https://service.bluewaysw.de/pcgeos/update/latest?channel=stable&language=DE`
+- Basebox: `https://service.bluewaysw.de/pcgeos-basebox/update/latest?channel=stable`
 
 ### JSON-Datenstruktur für GeoPulse
 
 | Feld | Bedeutung |
 |---|---|
-| `channel` | Update-Kanal |
+| `channel` | Update-Kanal (`stable`, `release` oder `nightly`) |
 | `versionTag` | Online verfügbarer Release-Tag |
 | `url` | Download-Adresse |
 | `hash` | Prüfsumme des Archivs |
 
-GeoPulse kann PC/GEOS auch ohne Basebox prüfen und aktualisieren. Die PC/GEOS-Abfrage wählt ein Paket für die installierte Paketsprache. GeoPulse fragt nach Basebox-Updates nur bei einem vom Paket verwalteten Basebox-Start.
+GeoPulse kann PC/GEOS auch ohne Basebox prüfen und aktualisieren. Der PC/GEOS-Endpunkt liefert die JSON-Metadaten für das Sprachpaket aus dem optionalen GET-Parameter `language`. Die gültigen Werte sind `EN` und `DE`. Fehlt der Parameter, verwendet der Endpunkt `EN`. GeoPulse fragt nach Basebox-Updates nur bei einem vom Paket verwalteten Basebox-Start.
 
 ## 2. PC/GEOS-Distributionsstruktur
 
@@ -164,9 +164,11 @@ Enthält die vollständige Update-Logik und Benutzeroberfläche.
 
 ### Entwurf der Benutzeroberfläche
 
+- Direkt oberhalb der Tabelle mit den Release-Tags steht die Abrollliste „Kanal“ mit den Einträgen `stable`, `release` und `nightly`. Die Liste zeigt im geschlossenen Zustand den gewählten Kanal. Die Auswahl gilt für beide Update-Endpunkte. GeoPulse speichert sie als Benutzereinstellung und verwendet sie auch beim automatischen Start. Die Vorgabe beim ersten Start ist `stable`.
+- Ein Kanalwechsel setzt die Kontrollkästchen zurück und startet eine neue Prüfung. Die Spalte „Server“ zeigt nur Ergebnisse für den gewählten Kanal. Vorhandene Downloads bleiben gespeichert. GeoPulse kann sie erst wiederverwenden, wenn sie zu den Metadaten des gewählten Kanals passen.
 - Die Übersicht hat zwei Zeilen. Die Zeilen sind mit „PC/GEOS“ und „Basebox“ beschriftet. „Lokal“ zeigt den aktiven Tag. „Server“ zeigt den online verfügbaren Tag.
 - In der Spalte „Update?“ steht pro Zeile ein Kontrollkästchen. Beim Öffnen sind beide Kontrollkästchen leer. Der Nutzer kann eine Zeile auswählen, wenn beide Tags bekannt sind, die Tags sich unterscheiden und GeoPulse die Komponente aktualisieren kann.
-- Unter der Übersicht steht eine Schaltfläche. Sie zeigt „Download“, solange für die aktuelle Auswahl noch Archive fehlen oder geprüft werden müssen. Ohne Auswahl ist sie deaktiviert. Während eines Downloads bleiben Auswahl und Download-Aktion gesperrt.
+- Unter der Übersicht steht eine Schaltfläche. Sie zeigt „Download“, solange für die aktuelle Auswahl noch Archive fehlen oder geprüft werden müssen. Ohne Auswahl ist sie deaktiviert. Während Download und Installation bleiben Kanalauswahl, Kontrollkästchen und Schaltfläche gesperrt.
 - Die Übersicht zeigt für jede betroffene Komponente den Downloadstatus. Bei einem Fehler nennt sie die Komponente und den Grund. Der Nutzer kann die fehlenden Archive erneut laden oder die fehlgeschlagene Komponente abwählen.
 - Sobald alle ausgewählten Archive geprüft vorliegen, zeigt die Schaltfläche „Installieren“. Das gilt auch für passende Archive aus einer früheren Sitzung. Ändert sich die Auswahl, richtet sich die Schaltfläche nach den Archiven der aktuellen Auswahl. Der Klick auf „Installieren“ startet das Entpacken und bereitet die Aktivierung beim nächsten Start vor.
 
@@ -200,13 +202,13 @@ Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulege
 ### PC/GEOS-Release-Tag
 
 - `Tools/build/product/bbxensem/Scripts/buildbbx.pl` ermittelt den Release-Tag vor dem Aufruf von `gbuild`. Vorrang hat die Umgebungsvariable `GEOS_RELEASE_TAG`. Fehlt sie, verwendet das Skript einen Fallback aus den Release-Metadaten des zu paketierenden PC/GEOS-Builds.
-- `buildbbx.pl` gibt den Tag an die bestehende INI-Vorlage weiter. Im Paket steht er als `releaseTag` unter `[pcgeosBuild]` in `BOOT/NET.INI` (NC) beziehungsweise `BOOT/NETEC.INI` (EC). Der Wert entspricht dem `versionTag` des PC/GEOS-Endpunkts. Die Build-Variable `versionTag` im bisherigen Produktskript bezeichnet weiterhin den DOS-Verzeichnisnamen.
+- `buildbbx.pl` gibt den Tag an die bestehende INI-Vorlage weiter. Im Paket steht er als `versionTag` unter `[pcgeosBuild]` in `BOOT/NET.INI` (NC) beziehungsweise `BOOT/NETEC.INI` (EC). Der Wert entspricht dem `versionTag` des PC/GEOS-Endpunkts. Die Build-Variable `versionTag` im bisherigen Produktskript bezeichnet weiterhin den DOS-Verzeichnisnamen.
 - GeoPulse liest den Tag aus der Factory-INI im BOOT-Verzeichnis des geladenen Pakets. `GFS.INI` wählt das GFS-Abbild und die Factory-INI für dieses Paket aus. Ein Eintrag in der Benutzer-INI darf den Tag für den Vergleich nicht überschreiben.
 
 ### PC/GEOS-Paketsprache
 
-- `buildbbx.pl` gibt die für den Paketbuild gewählte Sprache an die Factory-INI weiter. Dort steht sie als `language` im selben Abschnitt `[pcgeosBuild]` wie `releaseTag`. Die Kennung stammt aus der Build-Auswahl, zum Beispiel `english` oder `german`. Die Einstellung für die Sprache der Oberfläche oder der Rechtschreibprüfung bestimmt die Paketsprache nicht.
-- GeoPulse liest die Sprache aus der Factory-INI des geladenen Pakets. Es fragt beim PC/GEOS-Endpunkt nach einem Paket für diese Sprache. Vor der Installation prüft es die Sprachkennung in der Factory-INI des neuen Pakets. Fehlt auf einer Seite eine gültige Kennung oder stimmen die Kennungen nicht überein, bietet GeoPulse dieses Paket nicht zur Installation an. Tags können für mehrere Sprachpakete gleich sein.
+- Die Build-Konfiguration gibt die Paketsprache zusammen mit dem Release-Tag an. `buildbbx.pl` gibt beide Werte an die INI-Vorlage weiter. In `BOOT/NET.INI` oder `BOOT/NETEC.INI` stehen sie als `languageTag` und `versionTag` im Abschnitt `[pcgeosBuild]`. Der `languageTag` ist `EN` für Englisch oder `DE` für Deutsch. Die Einstellung für die Sprache der Oberfläche oder der Rechtschreibprüfung bestimmt die Paketsprache nicht.
+- GeoPulse liest `languageTag` aus der Factory-INI des geladenen Pakets und verwendet den Wert als Parameter `language` in der GET-Anfrage an den PC/GEOS-Endpunkt. Der Endpunkt liefert die JSON-Metadaten für das Paket dieser Sprache. Vor der Installation prüft GeoPulse `languageTag` in der Factory-INI des neuen Pakets. Fehlt auf einer Seite eine gültige Kennung oder stimmen die Kennungen nicht überein, bietet GeoPulse dieses Paket nicht zur Installation an. Der `versionTag` kann für mehrere Sprachpakete gleich sein.
 - Das Ensemble-Packaging verwendet getrennte PC/GEOS-Archive für Englisch und Deutsch und übernimmt für beide dasselbe Basebox-Archiv. Die PC/GEOS-Paketsprache hat deshalb keinen Einfluss auf die Auswahl des Basebox-Updates.
 
 ### Basebox-Release-Tag
@@ -228,8 +230,8 @@ Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulege
 - Ermittlung und gezielter Lesezugriff auf die Factory-INI des geladenen PC/GEOS-Pakets.
 - Konkrete Fallback-Quellen für die Release-Tags in `buildbbx.pl` und `pack-ensemble.sh`.
 - Host-seitige Basebox-Aktivierung ohne DOS-Aktivierung von PC/GEOS. Die vorhandenen Launcher und GSetup verwenden derzeit beide `UPDATE.TXT`.
-- Ermittlung der Update-Channels.
-- Abbildung von Paketsprache und EC/NC auf die Abfrageparameter oder Kanäle des PC/GEOS-Endpunkts.
+- Zuordnung der veröffentlichten Pakete zu `stable`, `release` und `nightly` auf dem Server.
+- Abbildung von EC/NC auf die Abfrageparameter oder Kanäle des PC/GEOS-Endpunkts.
 - Zugriff auf das physische Ensemble-Hauptverzeichnis aus GEOS.
 - Übergabe des Startparameters an GeoPulse.
 - Wiederverwendung vorhandener HTTPS-Funktionen.
@@ -239,7 +241,6 @@ Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulege
 - Dateirechte auf Unix-Plattformen.
 - Fehlerbehandlung und Wiederherstellung.
 - Gleichzeitiger Start mehrerer GeoPulse-Instanzen.
-- Verhalten beim Wechsel des Update-Channels.
 - Aufräumen nicht mehr benötigter Systemversionen.
 
 ## 8. Relevante Repositories
