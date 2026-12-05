@@ -11,16 +11,16 @@
 - PC/GEOS: `https://service.bluewaysw.de/pcgeos/update/latest?channel=XYZ`
 - Basebox: `https://service.bluewaysw.de/pcgeos-basebox/update/latest?channel=XYZ`
 
-### JSON-Datenstruktur
+### JSON-Datenstruktur für GeoPulse
 
 | Feld | Bedeutung |
 |---|---|
 | `channel` | Update-Kanal |
-| `versionTag` | Versionsbezeichnung |
+| `versionTag` | Online verfügbarer Release-Tag |
 | `url` | Download-Adresse |
 | `hash` | Prüfsumme des Archivs |
 
-PC/GEOS und Basebox werden unabhängig voneinander auf Updates geprüft.
+GeoPulse kann PC/GEOS auch ohne Basebox prüfen und aktualisieren. Die PC/GEOS-Abfrage wählt ein Paket für die installierte Paketsprache. GeoPulse fragt nach Basebox-Updates nur bei einem vom Paket verwalteten Basebox-Start.
 
 ## 2. PC/GEOS-Distributionsstruktur
 
@@ -96,7 +96,7 @@ ENSEMBLE/
     └── ensemble-run.cmd.update
 ```
 
-In beiden vorbereiteten Launchern wird `BASEBOX_BUILD` auf das neue Versionsverzeichnis ausgerichtet.
+In beiden vorbereiteten Launchern wird `BASEBOX_BUILD` auf das neue Versionsverzeichnis ausgerichtet. GeoPulse legt den Release-Tag im neuen Verzeichnis ab, bevor es die Launcher für die Aktivierung vorbereitet.
 
 Beim nächsten Start übernehmen `ensemble.sh` beziehungsweise `ensemble.cmd` die vorbereiteten Launcher.
 
@@ -106,15 +106,27 @@ Die plattformspezifische Auswahl der Basebox-Binaries verbleibt in den vorhanden
 
 1. Aktivierte Versionen ermitteln.
 2. Update-Endpunkte abfragen.
-3. Verfügbare Updates anzeigen.
-4. Ausgewählte ZIP-Archive herunterladen.
-5. Prüfsummen überprüfen.
-6. Archivstrukturen validieren.
-7. Neue Versionen entpacken, ohne bestehende Versionen zu überschreiben.
-8. Versionsmetadaten für die Aktivierung vorbereiten.
-9. `SETUP.BAT` beziehungsweise Basebox-Launcher vorbereiten.
-10. `UPDATE.TXT` erstellen.
-11. Benutzer über den erforderlichen Neustart informieren.
+3. Für jede geprüfte Komponente den aktiven und den online verfügbaren Release-Tag anzeigen.
+4. Passende ZIP-Archive aus früheren Sitzungen prüfen. Nach Klick auf „Download“ nur fehlende Archive für die ausgewählten Komponenten herunterladen.
+5. Prüfsummen und Archivstrukturen prüfen. Geprüfte Archive im lokalen Download-Verzeichnis von GeoPulse ablegen. Wenn alle ausgewählten Archive bereit sind, „Installieren“ anbieten.
+6. Nach Klick auf „Installieren“ die neuen Versionen entpacken, ohne bestehende Versionen zu überschreiben.
+7. Release-Tags der ausgewählten Pakete für die Aktivierung übernehmen.
+8. `SETUP.BAT` beziehungsweise Basebox-Launcher vorbereiten.
+9. `UPDATE.TXT` erstellen.
+10. Benutzer informieren, wie sie das Update beim nächsten Start aktivieren.
+
+### Downloads wiederverwenden
+
+- GeoPulse speichert vollständige und geprüfte Archive in einem lokalen Download-Verzeichnis. Zu jedem Archiv speichert es Komponente, Kanal, Variante, Release-Tag und Prüfsumme. Zur PC/GEOS-Variante gehört die Paketsprache. Die Archive bleiben nach dem Schließen von GeoPulse für eine spätere Installation verfügbar.
+- Bei einer neuen Update-Prüfung liest GeoPulse die aktuellen Metadaten vom Server. Ein vorhandenes Archiv ist direkt installierbar, wenn Komponente, Kanal, Variante und Release-Tag übereinstimmen und das Archiv die aktuelle Prüfsumme und die Strukturprüfung erfüllt. Die Abfrage der Metadaten lädt das Archiv nicht erneut herunter.
+- Wenn der Server für die Komponente einen anderen Tag oder eine andere Prüfsumme liefert, braucht GeoPulse das entsprechende Archiv. Ist der Server nicht erreichbar, bleiben vorhandene Archive erhalten. GeoPulse bietet die Installation an, sobald es die aktuellen Metadaten bestätigen kann.
+- GeoPulse kennzeichnet laufende Downloads als unvollständig. Erst nach vollständigem Download und erfolgreicher Prüfung ist ein Archiv bereit. Schlägt ein Download oder die Prüfung fehl, bleiben die bereits geprüften Archive anderer Komponenten verfügbar. Beim nächsten Klick auf „Download“ lädt GeoPulse nur die noch fehlenden Archive.
+
+### Start nach einem Update
+
+- Der interne GEOS-Neustart lädt den Loader direkt. Zur Aktivierung eines Updates muss der Benutzer PC/GEOS ganz beenden und den normalen Startweg erneut ausführen.
+- Wenn GeoPulse Basebox erkennt, fordert es den Benutzer auf, die Basebox-Sitzung zu beenden und vom Host aus neu zu starten. Beim mitgelieferten Paket übernimmt `ensemble.sh` oder `ensemble.cmd` zuerst ausstehende Basebox-Launcher. Danach startet Basebox im DOS-Gast `SETUP.BAT` und den GEOS-Loader.
+- Bei einem Start ohne erkannte Basebox-Schnittstelle fordert GeoPulse den Benutzer auf, PC/GEOS zu beenden und `SETUP.BAT` vor dem nächsten Start des GEOS-Loaders auszuführen.
 
 ### Grundsätze
 
@@ -146,15 +158,23 @@ Enthält die vollständige Update-Logik und Benutzeroberfläche.
 |---|---|---|
 | Benutzeroberfläche | Zunächst unsichtbar | Sofort sichtbar |
 | Updateprüfung | Automatisch | Auf Benutzerwunsch |
-| Kein Update | Beenden | Geöffnet bleiben |
-| Update verfügbar | UI öffnen | Ergebnis anzeigen |
+| Keine bestätigte Tag-Abweichung | Beenden | Ergebnis anzeigen |
+| Mindestens ein Tag weicht ab | UI öffnen und beide Tags anzeigen | Beide Tags anzeigen |
 | Netzwerkfehler | Still beenden | Fehlermeldung anzeigen |
+
+### Entwurf der Benutzeroberfläche
+
+- Die Übersicht hat zwei Zeilen. Die Zeilen sind mit „PC/GEOS“ und „Basebox“ beschriftet. „Lokal“ zeigt den aktiven Tag. „Server“ zeigt den online verfügbaren Tag.
+- In der Spalte „Update?“ steht pro Zeile ein Kontrollkästchen. Beim Öffnen sind beide Kontrollkästchen leer. Der Nutzer kann eine Zeile auswählen, wenn beide Tags bekannt sind, die Tags sich unterscheiden und GeoPulse die Komponente aktualisieren kann.
+- Unter der Übersicht steht eine Schaltfläche. Sie zeigt „Download“, solange für die aktuelle Auswahl noch Archive fehlen oder geprüft werden müssen. Ohne Auswahl ist sie deaktiviert. Während eines Downloads bleiben Auswahl und Download-Aktion gesperrt.
+- Die Übersicht zeigt für jede betroffene Komponente den Downloadstatus. Bei einem Fehler nennt sie die Komponente und den Grund. Der Nutzer kann die fehlenden Archive erneut laden oder die fehlgeschlagene Komponente abwählen.
+- Sobald alle ausgewählten Archive geprüft vorliegen, zeigt die Schaltfläche „Installieren“. Das gilt auch für passende Archive aus einer früheren Sitzung. Ändert sich die Auswahl, richtet sich die Schaltfläche nach den Archiven der aktuellen Auswahl. Der Klick auf „Installieren“ startet das Entpacken und bereitet die Aktivierung beim nächsten Start vor.
 
 ### Architekturprinzipien
 
 - Keine Codeduplikation.
 - Keine zusätzliche gemeinsame Library erforderlich.
-- Möglichst keine Änderungen am GEOS-System.
+- Vorhandene GEOS-Schnittstellen verwenden. Änderungen am Kernel sind ausgeschlossen.
 - Wiederverwendung vorhandener Installations- und Aktivierungsmechanismen.
 
 Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulegen. `ALB_extraData` ist ein möglicher Kandidat.
@@ -169,25 +189,47 @@ Der technische Mechanismus zur Übergabe des Startparameters ist noch festzulege
 - `Tools/build/build/var.pl` verwendet den DOS-Verzeichnisnamen aus der Build-Variable `versionTag` für die Zeile `PC/GEOS Build`. Es entfernt ein führendes `BLD`. Dieser Wert kann vom Release-Tag der Update-API abweichen.
 - `pack-ensemble.sh:add_basebox_version` ergänzt die PC/GEOS-Aktivierungsdatei um die Buildnummer aus dem mitgelieferten Basebox-Verzeichnis. Die Zeile beschreibt das Paket zum Zeitpunkt der Paketierung. Die aktuelle Funktion verwendet bei `^BLD([0-9]+)$` korrekt `BASH_REMATCH[1]`. Der frühere Test `Tests/version.pl` wurde aus dem Packaging-Repository entfernt.
 - `HostIfDetect(HIF_API_HOST)` prüft die Basebox-Kennung und liefert die Version der Host-Schnittstelle. Dieser Rückgabewert enthält keine Basebox-Buildnummer.
+- Die beschreibbare Benutzerdatei `GEOS.INI` oder `GEOSEC.INI` verweist auf `GFS.INI`. GSetup setzt dort die Pfade zum GFS-Abbild und zum mitgelieferten `BOOT/NET.INI` oder `BOOT/NETEC.INI`. Der bestehende Eintrag `[system] version = 4.100` in `NET.INI` ist ein Festwert. Der Kernel verwendet ihn bei der Berechnung der CPU-Geschwindigkeit.
 
-### Vorschlag für GeoPulse
+### Laufzeitumgebung erkennen
 
-- PC/GEOS: Die Release-Metadaten bei der Erstellung in das GFS-Abbild aufnehmen. GeoPulse liest sie direkt vom gemounteten GFS-Laufwerk. So liest GeoPulse die Identität des geladenen Systems auch bei einem Start unter DOS oder DOSEMU. Für ältere Abbilder ohne Metadaten bleibt die Versionsanzeige aus `VERSION.TXT` möglich. Ohne bestätigte Identität der laufenden Version wird kein PC/GEOS-Update angeboten.
-- Basebox: Den effektiven Build der aktuellen Sitzung aus den Paket-Launchern übergeben. Beide Launcher setzen vor `LOADER.EXE` eine DOS-Umgebungsvariable. Jeder Start muss dazu seine eigenen Startdaten verwenden. GeoPulse liest die Variable mit `SysGetDosEnvironment` und prüft mit `HostIfDetect`, ob die Basebox-Schnittstelle verfügbar ist. GeoPulse bietet ein Basebox-Update nur für einen vom Paket verwalteten Start mit gültiger Buildkennung an. Bei einer externen Basebox oder einer Host-Vorgabe, welche die Launcher-Aktualisierung umgeht, entfällt das Basebox-Update. Die PC/GEOS-Prüfung bleibt unabhängig möglich.
-- `ENSEMBLE/VERSION.TXT` als Anzeige für Menschen behandeln. Die Prüfung verwendet die Identität jeder laufenden Komponente. Damit beeinflusst das Kopieren der Datei bei einem PC/GEOS-Update die Basebox-Prüfung nicht.
+- GeoPulse muss zwischen einem Start in Basebox und einem Start ohne Basebox unterscheiden. Es ruft dazu `HostIfDetect(HIF_API_HOST)` auf. Die Funktion prüft die Basebox-Kennung. Ein Wert größer als null bestätigt eine Basebox-Sitzung, auch ohne Startdaten des Paket-Launchers.
+- Bei einem Rückgabewert von null verwendet GeoPulse den DOS-Ablauf. Das gilt für direktes DOS und DOSEMU. Eine Basebox ohne verfügbare HostIF-Schnittstelle kann GeoPulse auf diesem Weg nicht erkennen.
+- Die Startdaten des Paket-Launchers enthalten den Basebox-Release-Tag. Die Erkennung der Laufzeitumgebung kommt ohne diese Daten aus.
 
-### Vorschlag für den Versionsvergleich
+### PC/GEOS-Release-Tag
 
-- Die Update-API und die lokalen Metadaten erhalten je Komponente dieselbe numerische Buildnummer. Die API behält den vollständigen `versionTag` für die Anzeige. Paketverzeichnisse wie `600BETA1` oder `BLD285` dienen der Auswahl von Dateien.
-- GeoPulse bietet nur eine höhere Buildnummer für dieselbe Komponente, denselben Kanal und dieselbe Variante an. Das setzt voraus, dass die Veröffentlichung die Buildnummern innerhalb dieser Auswahl in aufsteigender Reihenfolge vergibt. Gleiche oder kleinere Werte lösen kein Update aus. Bei fehlenden oder ungültigen Werten bleibt die betroffene Version unbekannt. Die Regeln für einen Kanalwechsel sind offen.
+- `Tools/build/product/bbxensem/Scripts/buildbbx.pl` ermittelt den Release-Tag vor dem Aufruf von `gbuild`. Vorrang hat die Umgebungsvariable `GEOS_RELEASE_TAG`. Fehlt sie, verwendet das Skript einen Fallback aus den Release-Metadaten des zu paketierenden PC/GEOS-Builds.
+- `buildbbx.pl` gibt den Tag an die bestehende INI-Vorlage weiter. Im Paket steht er als `releaseTag` unter `[pcgeosBuild]` in `BOOT/NET.INI` (NC) beziehungsweise `BOOT/NETEC.INI` (EC). Der Wert entspricht dem `versionTag` des PC/GEOS-Endpunkts. Die Build-Variable `versionTag` im bisherigen Produktskript bezeichnet weiterhin den DOS-Verzeichnisnamen.
+- GeoPulse liest den Tag aus der Factory-INI im BOOT-Verzeichnis des geladenen Pakets. `GFS.INI` wählt das GFS-Abbild und die Factory-INI für dieses Paket aus. Ein Eintrag in der Benutzer-INI darf den Tag für den Vergleich nicht überschreiben.
+
+### PC/GEOS-Paketsprache
+
+- `buildbbx.pl` gibt die für den Paketbuild gewählte Sprache an die Factory-INI weiter. Dort steht sie als `language` im selben Abschnitt `[pcgeosBuild]` wie `releaseTag`. Die Kennung stammt aus der Build-Auswahl, zum Beispiel `english` oder `german`. Die Einstellung für die Sprache der Oberfläche oder der Rechtschreibprüfung bestimmt die Paketsprache nicht.
+- GeoPulse liest die Sprache aus der Factory-INI des geladenen Pakets. Es fragt beim PC/GEOS-Endpunkt nach einem Paket für diese Sprache. Vor der Installation prüft es die Sprachkennung in der Factory-INI des neuen Pakets. Fehlt auf einer Seite eine gültige Kennung oder stimmen die Kennungen nicht überein, bietet GeoPulse dieses Paket nicht zur Installation an. Tags können für mehrere Sprachpakete gleich sein.
+- Das Ensemble-Packaging verwendet getrennte PC/GEOS-Archive für Englisch und Deutsch und übernimmt für beide dasselbe Basebox-Archiv. Die PC/GEOS-Paketsprache hat deshalb keinen Einfluss auf die Auswahl des Basebox-Updates.
+
+### Basebox-Release-Tag
+
+- `pcgeos-packaging/pack-ensemble.sh` übernimmt beim Paketieren den Tag aus `BASEBOX_RELEASE_TAG`. Fehlt die Variable, ermittelt das Skript den passenden Tag aus den Release-Metadaten für diesen Basebox-Build auf dem Packaging-Host.
+- Der Release-Tag gehört zur Basebox-Installation und liegt im Stamm des Buildverzeichnisses. Als Dateiname ist `RELEASE.TAG` vorgesehen, zum Beispiel `BASEBOX/BLD285/RELEASE.TAG`. Die Datei enthält den vollständigen Tag. Beim Paketieren schreibt das Packaging den Tag dorthin. Bei einem Basebox-Update übernimmt GeoPulse den `versionTag` aus der Antwort der Update-API in das neue Buildverzeichnis des geprüften Pakets.
+- `ensemble-run.sh` und `ensemble-run.cmd` bestimmen aus `BASEBOX_BUILD` den Pfad zur Basebox-Datei, die sie ausführen. Sie lesen den Release-Tag aus genau dem Buildverzeichnis dieses Pfads. So passt der Tag auch dann zum gestarteten Build, wenn der Host mit `BASEBOX_BUILD` ein anderes Verzeichnis auswählt.
+- Der Launcher setzt vor `LOADER.EXE` die DOS-Umgebungsvariable `BASEBOX_RELEASE_TAG` auf den gelesenen Tag. GeoPulse liest ihn mit `SysGetDosEnvironment`. Fehlt ein gültiger Tag im ausgewählten Buildverzeichnis, bleibt der Wert für die Sitzung unbekannt.
+- Basebox-Release-Tags bleiben bei Basebox. Die PC/GEOS-Distribution enthält keine Basebox-Versionsdaten. `ENSEMBLE/VERSION.TXT` dient der Anzeige für Menschen.
+
+### Release-Tags anzeigen
+
+- GeoPulse zeigt je Komponente den aktiven Release-Tag und den `versionTag` aus der Antwort des Endpunkts an. Tags wie `6-beta1` oder `beta-2.2` behalten die Schreibweise der Veröffentlichung.
+- GeoPulse prüft Tags auf Gleichheit. Bei unterschiedlichen Tags kann der Nutzer das online verfügbare Paket zum Download und zur Installation auswählen. Das gilt auch beim Wechsel auf eine ältere Version. GeoPulse ordnet die Tags nicht nach Version und kennzeichnet das Paket weder als Upgrade noch als Downgrade.
+- Gleiche Tags erfordern keine Aktion. Fehlt ein gültiger Tag, zeigt GeoPulse den betroffenen Wert als unbekannt an und bietet für diese Komponente keine Installation an.
 
 ## 7. Offene technische Fragen
 
-- Format und Ablage der Build-Metadaten im GFS-Abbild.
-- Übergabe der Basebox-Buildkennung an die aktuelle DOS-Sitzung.
-- Verbindliche Buildnummer und Reihenfolge in der Update-API.
+- Ermittlung und gezielter Lesezugriff auf die Factory-INI des geladenen PC/GEOS-Pakets.
+- Konkrete Fallback-Quellen für die Release-Tags in `buildbbx.pl` und `pack-ensemble.sh`.
+- Host-seitige Basebox-Aktivierung ohne DOS-Aktivierung von PC/GEOS. Die vorhandenen Launcher und GSetup verwenden derzeit beide `UPDATE.TXT`.
 - Ermittlung der Update-Channels.
-- Unterscheidung zwischen EC, NC und Sprachvarianten.
+- Abbildung von Paketsprache und EC/NC auf die Abfrageparameter oder Kanäle des PC/GEOS-Endpunkts.
 - Zugriff auf das physische Ensemble-Hauptverzeichnis aus GEOS.
 - Übergabe des Startparameters an GeoPulse.
 - Wiederverwendung vorhandener HTTPS-Funktionen.
