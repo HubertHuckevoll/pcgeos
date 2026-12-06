@@ -82,15 +82,15 @@ with ThreadingHTTPServer(('', 8443), handler) as server:
 Start the server with `python3 serve.py https://staging.example.net:8443 fullchain.pem privkey.pem`, using your hostname and certificate paths. Use the same HTTPS origin as the test build’s base URL. Check both endpoints with `curl` before opening the test build.
 
 ```sh
-curl --fail 'https://staging.example.net:8443/pcgeos/update/latest?channel=beta&language=DE&platform=pm32'
-curl --fail 'https://staging.example.net:8443/pcgeos-basebox/update/latest?channel=beta'
+curl --fail 'https://staging.example.net:8443/pcgeos/update/latest?channel=beta&language=DE&platform=pm32&versionTag=GEOS1'
+curl --fail 'https://staging.example.net:8443/pcgeos-basebox/update/latest?channel=beta&versionTag=BBX1'
 ```
 
-Repeat with `stable`. Check the returned tags and download each returned URL. Omit `language` on one PC/GEOS request and confirm that it selects the English ZIP. Confirm that PC/GEOS returns `platform` in the response and archive URL. Basebox uses the fields `channel`, `versionTag`, `url`, and `hash`.
+Repeat with `stable`. Check the returned tags and download each returned URL. The server logs the requested `versionTag` and selects the fixture by channel. Omit `language` on one PC/GEOS request and confirm that it selects the English ZIP. Confirm that PC/GEOS returns `platform` in the response and archive URL. Basebox uses the fields `channel`, `versionTag`, `url`, and `hash`.
 
 ## 3. Run the tests on a disposable installation
 
 1. Prepare a disposable Ensemble installation from the `GEOS1` and `BBX1` fixtures with the host launchers and configuration from the Ensemble package. Run setup for `GEOS1` and clear any host `BASEBOX_BUILD` override. Add the test builds of `ensupd.geo` and `plschk.geo` in the writable application tree so they remain available after the GEOS image changes. Register Pulse Check in the disposable installation for the startup test.
-2. Check `stable` and confirm that both tags match. Check `beta` and select PC/GEOS only. Confirm that the updater replaces the packaged `SETUP.BAT` and sets `UPDATE.TXT`. After a full restart, confirm that `GFS.INI` points to `GEOS2`, Basebox still reports `BBX1`, and GSetup removed `UPDATE.TXT`.
+2. Check `stable` and confirm that both tags match. Check `beta` and select PC/GEOS only. Confirm that the server logged `GEOS1` in the PC/GEOS request and `BBX1` in the Basebox request. Confirm that the updater replaces the packaged `SETUP.BAT` and sets `UPDATE.TXT`. After a full restart, confirm that `GFS.INI` points to `GEOS2`, Basebox still reports `BBX1`, and GSetup removed `UPDATE.TXT`. Check again and confirm that the PC/GEOS request now sends `GEOS2` and the Basebox request still sends `BBX1`.
 3. Restore the disposable baseline. Repeat for Basebox only and then for both components. Check the active Basebox directory in the launcher log or DOS `BASEBOX_RELEASE_TAG`. Read `PATCHED.TXT` in the active version trees to verify which fixture is running. Switch back to `stable` and confirm that the updater offers the older versions.
 4. Repeat with a corrupt copy of the `GEOS2` ZIP or stop the server during the download. Confirm that the updater reports the failure and leaves the previous startup scripts usable. For a wrong-language test, serve the DE ZIP in response to an EN request and confirm that the updater rejects it before replacing the startup files.
