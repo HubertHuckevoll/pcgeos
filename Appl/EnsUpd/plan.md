@@ -41,10 +41,10 @@ The endpoint paths, query parameters, and JSON fields below define the initial c
 
 ### User interface
 
-- Put the **Channel** pull-down list with `release`, `beta`, and `latest` directly above the version table. Default to `release` on first start. Save one channel for both endpoints and use it for automatic and manual checks. Clear all checkboxes, check the new channel, and show its server results when the user changes the channel.
+- Put **Channel** on the menu bar. Show `release`, `beta`, and `latest` as mutually exclusive choices. Default to `release` on first start. Save one channel for both endpoints and use it for automatic and manual checks. Clear all checkboxes, check the new channel, and show its server results when the user changes the channel.
 - Show one PC/GEOS row and add a Basebox row only in a Basebox session. Use **Local** and **Server** for the tags and **Update?** for a checkbox that starts clear in each row.
 - Put **Check**, **Download & Install**, and **Exit** in the ReplyBar in that order. **Check** checks the selected channel. **Download & Install** downloads and prepares the selected packages in one operation. Keep it disabled until the user selects a package. **Exit** closes Ensemble Update.
-- During download and installation, disable the channel list, the checkboxes, **Check**, and **Download & Install**. Show progress and identify the component and reason if a step fails. Keep network and file work off the UI thread.
+- During download and installation, disable the **Channel** menu, the checkboxes, **Check**, and **Download & Install**. Show one graphical progress bar below the table for all selected packages. Use the received and extracted byte counts for each phase. If the download size is unknown, show activity within that phase. Complete the bar only after marker publication. Hide it when the operation ends. Identify the component and reason if a step fails. Keep network and file work off the UI thread.
 
 ### Download and validate the packages
 

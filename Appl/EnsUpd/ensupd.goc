@@ -5,6 +5,7 @@
 #include <Ansi/ctype.h>
 #include <Ansi/stdio.h>
 #include <system.h>
+#include <timer.h>
 #include <uDialog.h>
 #include <initfile.h>
 #include <hostif.h>
@@ -40,32 +41,29 @@
 @start Interface;
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
-    GI_comp = @ChannelRow, @Table, @Status, @Buttons;
+    GI_comp = @ChannelMenu, @Table, @ProgressBar, @Status, @Buttons;
     HINT_CUSTOM_CHILD_SPACING = 6;
     HINT_PRIMARY_NO_FILE_MENU;
     HINT_SIZE_WINDOW_AS_DESIRED;
     HINT_CENTER_WINDOW;
     HINT_ORIENT_CHILDREN_VERTICALLY;
 }
-@object GenInteractionClass ChannelRow = {
-    GI_visMoniker = "Channel";
+@object GenInteractionClass ChannelMenu = {
+    GI_visMoniker = 'C', "Channel";
     GI_comp = @Channel;
-    HINT_PLACE_MONIKER_TO_LEFT;
-    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
-    HINT_LEFT_JUSTIFY_CHILDREN;
+    GII_visibility = GIV_POPUP;
+    GII_type = GIT_PROPERTIES;
+    HINT_SEEK_MENU_BAR;
 }
 @object GenItemGroupClass Channel = {
     GI_comp = @Release, @Beta, @Latest;
     GIGI_destination = process;
     ATTR_GEN_ITEM_GROUP_STATUS_MSG = MSG_EU_CHANNEL;
     GIGI_selection = 0;
-    HINT_ITEM_GROUP_MINIMIZE_SIZE;
-    HINT_ITEM_GROUP_DISPLAY_CURRENT_SELECTION;
-    HINT_ORIENT_CHILDREN_VERTICALLY;
 }
-@object GenItemClass Release = { GI_visMoniker = "release"; GII_identifier = 0; }
-@object GenItemClass Beta = { GI_visMoniker = "beta"; GII_identifier = 1; }
-@object GenItemClass Latest = { GI_visMoniker = "latest"; GII_identifier = 2; }
+@object GenItemClass Release = { GI_visMoniker = 'r', "release"; GII_identifier = 0; }
+@object GenItemClass Beta = { GI_visMoniker = 'b', "beta"; GII_identifier = 1; }
+@object GenItemClass Latest = { GI_visMoniker = 'l', "latest"; GII_identifier = 2; }
 
 /* Keep each heading in the same column as its values. */
 @object GenInteractionClass Table = {
@@ -140,6 +138,19 @@
     GI_states = @default & ~GS_ENABLED;
 }
 @object GenBooleanClass BoxCheck = { GBI_identifier = 2; }
+@object GenValueClass ProgressBar = {
+    GI_states = @default & ~GS_USABLE;
+    GI_attrs = @default | GA_READ_ONLY;
+    GVLI_minimum = 0;
+    GVLI_maximum = MakeWWFixed(100);
+    GVLI_displayFormat = GVDF_INTEGER;
+    HINT_VALUE_ORIENT_HORIZONTALLY;
+    HINT_VALUE_SHOW_MIN_AND_MAX;
+    HINT_VALUE_ANALOG_DISPLAY;
+    HINT_VALUE_NO_DIGITAL_DISPLAY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FIXED_SIZE = {0, SST_PIXELS | 8};
+}
 @object GenGlyphClass Status = {
     GI_states = @default & ~GS_USABLE;
 }
@@ -310,6 +321,58 @@ static char requestURL[URL_SIZE];
 static PathName tempName, rootPath;
 static GeodeHandle httpH;
 
+/* Divide 96 points equally among the selected downloads and extractions.
+ * Reserve the last four points for startup files and marker publication. */
+static word phaseStart, phaseWidth, lastValue;
+static dword lastTick;
+
+static void _pascal SetProgress(word value)
+{
+    if (value == lastValue) return;
+    lastValue = value;
+    @send, forceQueue ProgressBar::MSG_GEN_VALUE_SET_INTEGER_VALUE(value, FALSE);
+}
+
+static void _pascal ByteProgress(dword current, dword total)
+{
+    word value;
+
+    if (!total) return;
+    if (current >= total) {
+        SetProgress(phaseStart + phaseWidth);
+        return;
+    }
+
+    /* Keep the product in a dword even for large archives. */
+    while (total > 0x03ffffffUL) {
+        total = (total >> 1) + (total & 1);
+        current >>= 1;
+    }
+    value = phaseStart + (word)(current * phaseWidth / total);
+    if (value > lastValue) SetProgress(value);
+}
+
+/* The URL driver calls this on the process thread. Never wait for the UI
+ * while the driver holds its connection lock. */
+#pragma argsused
+void _pascal _export DownloadProgress(_URLCallbackParams_)
+{
+    dword now;
+    word next;
+
+    if (progress <= 0) return;
+    now = TimerGetCount();
+    if (now - lastTick < 6) return;
+    lastTick = now;
+    if (total > 0) {
+        ByteProgress(progress, total);
+    } else {
+        /* Without a length, cycle within this download's part of the bar. */
+        next = lastValue + 2;
+        SetProgress(next >= phaseStart + phaseWidth ? phaseStart : next);
+    }
+}
+
 #pragma code_seg("ServiceCode")
 static Boolean _pascal LoadHTTP(void)
 {
@@ -333,8 +396,9 @@ static Boolean _pascal LoadHTTP(void)
  * DESCRIPTION: Check each destination before passing it to the URL driver.
  *              The caller deletes the temporary file on every exit.
  ***********************************************************************/
-static FileHandle _pascal Download(const char *urlP)
+static FileHandle _pascal Download(const char *urlP, Boolean package)
 {
+    static proc_URLDrvCallback *callback = DownloadProgress;
     word i, result;
     MemHandle reqH;
     FileHandle fileH;
@@ -372,6 +436,12 @@ static FileHandle _pascal Download(const char *urlP)
         reqP = MemDeref(reqH);
         reqP->URB_token = (dword)reqH << 16;
         reqP->URB_reqFlags = URB_RQ_ALWAYS;
+        if (package) {
+            /* A redirect can have its own response body. */
+            SetProgress(phaseStart);
+            lastTick = TimerGetCount();
+            reqP->URB_progress = callback;
+        }
         reqP->URB_url = urlChunk;
         reqP->URB_file = fileChunk;
         reqP->URB_laterDate = URL_TIME_UNKNOWN;
@@ -425,7 +495,7 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
         Label(server, @Invalid);
         return;
     }
-    fileH = Download(requestURL);
+    fileH = Download(requestURL, FALSE);
     if (fileH) {
         size = FileSize(fileH);
         if (size && size < 4096) {
@@ -463,7 +533,7 @@ static word _pascal Selected(void)
 static void _pascal Controls(word ready)
 {
     Enable(@Check, ready);
-    Enable(@Channel, ready);
+    Enable(@ChannelMenu, ready);
     Enable(@GeoGroup, ready && (available & GEOS_PART));
     Enable(@BoxGroup, ready && (available & BOX_PART));
     Enable(@Install, ready && Selected());
@@ -510,10 +580,12 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
 
     stageP = part == GEOS_PART ? "FREEGEOS\\" STAGE : "BASEBOX\\" STAGE;
     Label(server, @Getting);
-    fileH = Download(offerP->url);
+    fileH = Download(offerP->url, TRUE);
     if (!fileH) {
         ShowError(part == GEOS_PART ? @DownloadGeo : @DownloadBox);
     } else {
+        phaseStart += phaseWidth;
+        SetProgress(phaseStart);
         Label(server, @Preparing);
         if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
             !UnzInitUnzDesc(fileH, &zipH) && zipH) {
@@ -523,7 +595,12 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
             }
             UnzDestroyUnzDesc(zipH);
         }
-        if (!ok) ShowError(part == GEOS_PART ? @BadGeo : @BadBox);
+        if (ok) {
+            phaseStart += phaseWidth;
+            SetProgress(phaseStart);
+        } else {
+            ShowError(part == GEOS_PART ? @BadGeo : @BadBox);
+        }
     }
     Text(server, offerP->tag);
     RemoveDownload(fileH);
@@ -562,9 +639,14 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
         goto done;
     }
     ioP = MemLock(bufferH);
+    phaseWidth = selected == (GEOS_PART | BOX_PART) ? 24 : 48;
+    phaseStart = lastValue = 0;
+    @call ProgressBar::MSG_GEN_VALUE_SET_INTEGER_VALUE(0, FALSE);
+    @call ProgressBar::MSG_GEN_SET_USABLE(VUM_NOW);
     if ((selected & GEOS_PART) && !Prepare(GEOS_PART, &geo)) goto done;
     if ((selected & BOX_PART) && !Prepare(BOX_PART, &box)) goto done;
     if (CommitUpdate(selected)) {
+        SetProgress(100);
         prepared = TRUE;
         available = 0;
     } else {
@@ -586,6 +668,7 @@ done:
             (CDT_NOTIFICATION << CDBF_DIALOG_TYPE_OFFSET) |
             (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
     }
+    @call ProgressBar::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
     Controls(TRUE);
 }
 

@@ -13,6 +13,7 @@ static char *ioP;
 static char distribution[TAG_SIZE];
 static PathName entryName, stagePath, oldPath;
 static word scripts, backups;
+static dword extracted, extractTotal;
 
 static Boolean _pascal Missing(const char *pathP)
 {
@@ -146,6 +147,8 @@ static Boolean _pascal ExtractFile(MemHandle zipH, const char *pathP,
                     memcmp(ioP, ioP + CHUNK, amount)) break;
             } else if (FileWrite(destH, ioP, amount, FALSE) != amount) break;
             size -= amount;
+            extracted += amount;
+            ByteProgress(extracted, extractTotal);
         }
         ok = UnzCloseCurrentFile(zipH) == UNZ_OK && !size &&
              !FileCommit(destH, FALSE);
@@ -236,7 +239,6 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
     unz_global_info info;
     unz_file_info item;
     word i, index, mode, found = 0, length, prefix;
-    dword total = 0;
     word directories = 0;
     char *p, *endP;
     const char *baseP = part == GEOS_PART ? "FREEGEOS" : "BASEBOX";
@@ -245,6 +247,17 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
 
     if (UnzGetGlobalInfo(zipH, &info) || !info.number_entry ||
         info.number_entry > 4096 || UnzGoToFirstFile(zipH)) return FALSE;
+    /* Count bytes before extraction so a large GFS image advances the bar
+     * as each block is written or compared with a retained version. */
+    extracted = extractTotal = 0;
+    for (i = 0; i < info.number_entry; i++) {
+        if (i && UnzGoToNextFile(zipH)) return FALSE;
+        if (UnzGetCurrentFileInfo(zipH, &item, (void*)0, 0,
+                                  (void*)0, 0, (void*)0, 0) ||
+            item.uncompressed_size > 256UL * 1024 * 1024 - extractTotal) return FALSE;
+        extractTotal += item.uncompressed_size;
+    }
+    if (!extractTotal || UnzGoToFirstFile(zipH)) return FALSE;
     *distribution = 0;
     prefix = strlen(baseP);
     for (i = 0; i < info.number_entry; i++) {
@@ -259,8 +272,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
             item.uncompressed_size > 128UL * 1024 * 1024 ||
             item.compressed_size > 256UL * 1024 * 1024 ||
             strncmp(entryName, "ENSEMBLE/", 9)) return FALSE;
-        total += item.uncompressed_size;
-        if (total > 256UL * 1024 * 1024) return FALSE;
+        if (item.uncompressed_size > extractTotal - extracted) return FALSE;
         length = (word)item.size_filename;
         dir = entryName[length - 1] == '/';
         mode = (word)(item.external_fa >> 16) & 0170000;
@@ -329,6 +341,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
     } else if (found != 15 || (scripts & 6) != 6 ||
                !ScriptMatches(1) || !ScriptMatches(2)) return FALSE;
 
+    if (extracted != extractTotal) return FALSE;
     if (reuse) return TRUE;
     sprintf(stagePath, "%s\\" STAGE, baseP);
     return !FileRename(stagePath, distribution);
@@ -388,11 +401,15 @@ static Boolean _pascal CommitUpdate(word selected)
     }
     if (!Publish("EUREC.TMP", RECORD, (char)('0' + selected))) return FALSE;
     backups = 0;
+    SetProgress(98);
     for (i = 0; i < 3; i++) {
         if ((selected & files[i].part) &&
             !CopyScript(files[i].stageP, files[i].liveP, FALSE)) break;
     }
-    if (i == 3 && Publish("EUMK.TMP", MARKER, '1')) return TRUE;
+    if (i == 3) {
+        SetProgress(99);
+        if (Publish("EUMK.TMP", MARKER, '1')) return TRUE;
+    }
 
     for (i = 0; i < 3; i++) {
         if ((selected & files[i].part) &&
