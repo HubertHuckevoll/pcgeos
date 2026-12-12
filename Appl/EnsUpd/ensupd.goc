@@ -5,6 +5,7 @@
 #include <Ansi/ctype.h>
 #include <Ansi/stdio.h>
 #include <system.h>
+#include <uDialog.h>
 #include <initfile.h>
 #include <hostif.h>
 #include <resource.h>
@@ -21,6 +22,7 @@
     @message void MSG_EU_CHANNEL();
     @message void MSG_EU_SELECT();
     @message void MSG_EU_INSTALL();
+    @message void MSG_EU_INITIAL_CHECK();
 @endc;
 @classdecl UpdateProcessClass, neverSaved;
 
@@ -138,7 +140,9 @@
     GI_states = @default & ~GS_ENABLED;
 }
 @object GenBooleanClass BoxCheck = { GBI_identifier = 2; }
-@object GenGlyphClass Status = { GI_visMoniker = " "; }
+@object GenGlyphClass Status = {
+    GI_states = @default & ~GS_USABLE;
+}
 @object GenInteractionClass Buttons = {
     GI_comp = @Check, @Install, @ExitButton;
     HINT_MAKE_REPLY_BAR;
@@ -164,25 +168,22 @@
 @start Strings, data;
 @chunk char Unknown[] = "Unknown";
 @chunk char Untagged[] = "Build without Release-Tag";
-@chunk char Checking[] = "Checking for updates...";
-@chunk char NoChange[] = "No selectable update.";
-@chunk char Choose[] = "Select the versions to install.";
-@chunk char Unsupported[] = "Updates require PM32.";
-@chunk char MissingBox[] = "Start Basebox with BASEBOX_RELEASE_TAG set.";
-@chunk char NoPlatform[] = "The PC/GEOS offer has no platform.";
-@chunk char Failed[] = "HTTPS request failed";
+@chunk char Unsupported[] = "Updates are unavailable in this session.";
+@chunk char NoPlatform[] = "Cannot verify that this PC/GEOS update is compatible.";
+@chunk char Failed[] = "Request failed";
 @chunk char Invalid[] = "Invalid offer";
-@chunk char NeedLaunch[] = "Installation requires HostFS and recovery support.";
-@chunk char Pending[] = "Exit Ensemble and reopen it with the host launcher.";
-@chunk char GettingGeo[] = "Downloading PC/GEOS...";
-@chunk char GettingBox[] = "Downloading Basebox...";
-@chunk char PreparingGeo[] = "Checking and extracting PC/GEOS...";
-@chunk char PreparingBox[] = "Checking and extracting Basebox...";
+@chunk char NeedLaunch[] = "This installation cannot prepare updates.";
+@chunk char Pending[] = "Finish the previous update first. Exit and reopen Ensemble.";
+@chunk char Restart[] = "Exit Ensemble and reopen it to finish the update.";
+@chunk char Getting[] = "Downloading...";
+@chunk char Preparing[] = "Preparing...";
+@chunk char DownloadGeo[] = "Could not download PC/GEOS.";
+@chunk char DownloadBox[] = "Could not download Basebox.";
+@chunk char CannotStart[] = "Could not start the download.";
 @chunk char BadGeo[] = "PC/GEOS package or destination is invalid.";
 @chunk char BadBox[] = "Basebox package or destination is invalid.";
 @chunk char DiskError[] = "Cannot save startup files. Restart for recovery.";
 @chunk char Blank[] = "-";
-@chunk char Partial[] = "One or more checks failed.";
 @end Strings;
 
 static Offer geo, box;
@@ -201,6 +202,16 @@ static void _pascal Label(optr obj, optr label)
     MemLock(OptrToHandle(label));
     Text(obj, LMemDeref(label));
     MemUnlock(OptrToHandle(label));
+}
+
+static void _pascal ShowError(optr error)
+{
+    if (error == NullOptr) {
+        @call Status::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+    } else {
+        Label(@Status, error);
+        @call Status::MSG_GEN_SET_USABLE(VUM_NOW);
+    }
 }
 
 static void _pascal Enable(optr obj, word enable)
@@ -287,7 +298,7 @@ static Boolean _pascal SilentLaunch(MemHandle blockH)
     ShowLocal(@GeoLocal, &geo, GEOS_PART);
     if (hasBox) ShowLocal(@BoxLocal, &box, BOX_PART);
     if (!silent) @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
-    @send, forceQueue self::MSG_EU_CHECK();
+    @send, forceQueue self::MSG_EU_INITIAL_CHECK();
 }
 
 /* Only test builds can select another service origin. */
@@ -482,6 +493,7 @@ static void _pascal Controls(word ready)
  ***********************************************************************/
 @method UpdateProcessClass, MSG_EU_SELECT
 {
+    ShowError(NullOptr);
     Enable(@Install, Selected());
 }
 #pragma code_seg("PackageCode")
@@ -493,16 +505,16 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
     FileHandle fileH;
     MemHandle zipH = 0;
     const char *stageP;
+    optr server = part == GEOS_PART ? @GeoServer : @BoxServer;
     Boolean ok = FALSE;
 
     stageP = part == GEOS_PART ? "FREEGEOS\\" STAGE : "BASEBOX\\" STAGE;
-    Label(@Status, part == GEOS_PART ? @GettingGeo : @GettingBox);
+    Label(server, @Getting);
     fileH = Download(offerP->url);
     if (!fileH) {
-        Label(part == GEOS_PART ? @GeoServer : @BoxServer, @Failed);
-        Label(@Status, @Failed);
+        ShowError(part == GEOS_PART ? @DownloadGeo : @DownloadBox);
     } else {
-        Label(@Status, part == GEOS_PART ? @PreparingGeo : @PreparingBox);
+        Label(server, @Preparing);
         if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
             !UnzInitUnzDesc(fileH, &zipH) && zipH) {
             if (!FileCreateDir(stageP)) {
@@ -511,8 +523,9 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
             }
             UnzDestroyUnzDesc(zipH);
         }
-        if (!ok) Label(@Status, part == GEOS_PART ? @BadGeo : @BadBox);
+        if (!ok) ShowError(part == GEOS_PART ? @BadGeo : @BadBox);
     }
+    Text(server, offerP->tag);
     RemoveDownload(fileH);
     return ok;
 }
@@ -524,36 +537,38 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
 @method UpdateProcessClass, MSG_EU_INSTALL
 {
     word selected = Selected();
+    Boolean prepared = FALSE;
     word i;
     MemHandle bufferH = 0;
 
     if (!selected) return;
+    ShowError(NullOptr);
     Controls(FALSE);
     scripts = backups = 0;
     FilePushDir();
     if (!EnterRoot()) {
-        Label(@Status, @NeedLaunch);
+        ShowError(@NeedLaunch);
         available = 0;
         goto done;
     }
     if (PendingUpdate()) {
-        Label(@Status, @Pending);
+        ShowError(@Pending);
         available = 0;
         goto done;
     }
     bufferH = MemAlloc(CHUNK * 2, HF_DYNAMIC, HAF_ZERO_INIT);
     if (!bufferH || !LoadHTTP()) {
-        Label(@Status, @Failed);
+        ShowError(@CannotStart);
         goto done;
     }
     ioP = MemLock(bufferH);
     if ((selected & GEOS_PART) && !Prepare(GEOS_PART, &geo)) goto done;
     if ((selected & BOX_PART) && !Prepare(BOX_PART, &box)) goto done;
     if (CommitUpdate(selected)) {
-        Label(@Status, @Pending);
+        prepared = TRUE;
         available = 0;
     } else {
-        Label(@Status, @DiskError);
+        ShowError(@DiskError);
         if (PendingUpdate()) available = 0;
     }
 done:
@@ -566,6 +581,11 @@ done:
     if (bufferH) MemFree(bufferH);
     ioP = (void*)0;
     FilePopDir();
+    if (prepared) {
+        UserStandardDialogOptr(0, 0, 0, 0, @Restart,
+            (CDT_NOTIFICATION << CDBF_DIALOG_TYPE_OFFSET) |
+            (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
+    }
     Controls(TRUE);
 }
 
@@ -573,48 +593,53 @@ done:
  * MESSAGE: MSG_EU_CHECK
  * DESCRIPTION: Query both components independently on the process thread.
  ***********************************************************************/
-@method UpdateProcessClass, MSG_EU_CHECK
+@method UpdateProcessClass, MSG_EU_CHECK, MSG_EU_INITIAL_CHECK
 {
     char *pathP = rootPath;
-    optr status = hasBox ? @Unsupported : @MissingBox;
+    optr error = NullOptr;
+    Boolean canInstall, pending;
 
+    ShowError(NullOptr);
     available = 0;
     Controls(FALSE);
     @call GeoGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
     @call BoxGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
     Label(@GeoServer, @Blank);
     if (hasBox) Label(@BoxServer, @Blank);
-    if (!Supported(hasBox, platform)) goto done;
+    if (!Supported(hasBox, platform)) {
+        error = @Unsupported;
+        goto done;
+    }
     if (!FileConstructFullPath(&pathP, sizeof(rootPath), SP_TOP, "", TRUE) ||
         strlen(rootPath) + 15 > sizeof(tempName)) {
-        status = @NeedLaunch;
+        error = @NeedLaunch;
         goto done;
     }
     FilePushDir();
-    if (!EnterRoot()) status = @NeedLaunch;
-    else if (PendingUpdate()) status = @Pending;
-    else status = @Checking;
+    canInstall = EnterRoot();
+    pending = canInstall && PendingUpdate();
     FilePopDir();
-    if (status == @Pending) goto done;
-    Label(@Status, @Checking);
+    if (pending) {
+        error = @Pending;
+        goto done;
+    }
     if (!LoadHTTP()) {
         Label(@GeoServer, @Failed);
         Label(@BoxServer, @Failed);
-        status = @Failed;
         goto done;
     }
     CheckOffer(GEOS_PART, &geo, @GeoServer);
     CheckOffer(BOX_PART, &box, @BoxServer);
     GeodeFreeLibrary(httpH);
     httpH = 0;
-    if (status == @NeedLaunch) available = 0;
-    if (*geo.tag && !*geo.url) status = @NoPlatform;
-    else if (status == @Checking) {
-        if (!*geo.tag || !*box.tag) status = @Partial;
-        else status = available ? @Choose : @NoChange;
+    if (!canInstall && available) {
+        available = 0;
+        error = @NeedLaunch;
+    } else if (*geo.tag && !*geo.url) {
+        error = @NoPlatform;
     }
 done:
-    Label(@Status, status);
+    if (message == MSG_EU_CHECK && error != NullOptr) ShowError(error);
     Controls(TRUE);
     if (silent) {
         if (available) {
