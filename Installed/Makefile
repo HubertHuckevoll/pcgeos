@@ -133,7 +133,7 @@ minimalAppl	: minimalGame minimalUtils minimalTools minimalSavers \
 		  launcher webmagick idialup \
 		  charm wordmat banner \
 		  bbxchat bbxmail \
-		  newsread geozip sclock trayapps firstrun \
+		  newsread geozip sclock trayapps firstrun ensupd \
  	  	  hmbase pdfvu bnkr30 ftpc \
  	  	  instc instf grafcalc iconed
 
@@ -1002,6 +1002,8 @@ Installed/Appl/SysTray/TrayApps:	ui ansic MAKEAPPL
 firstrun: Installed/Appl/FirstRun
 Installed/Appl/FirstRun:	ui ansic MAKEAPPL
 
+ensupd: Installed/Appl/EnsUpd
+Installed/Appl/EnsUpd:	ui ansic hostif minizip MAKEAPPL
 
 linktool: Installed/Library/FMTools/Linktool
 Installed/Library/FMTools/Linktool:	ui shell MAKEAPPL
