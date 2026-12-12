@@ -98,5 +98,6 @@ AppSeedRecord;
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "iconed"},
 
     /* Special case: PrefMgr */
-    {1, SP_SYS_APPLICATION, NullOptr, "prefmgr"}
+    {1, SP_SYS_APPLICATION, NullOptr, "prefmgr"},
+    {2, SP_APPLICATION, NullOptr, "ensupd"}
 };

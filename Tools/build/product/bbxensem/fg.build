@@ -42,6 +42,9 @@ localpc=true
 # in @DIRNAME.000. Setup copies files from SETUP/INSTALL to ENSEMBLE.
 # A label in the staging directory would give ENSEMBLE the GEOS name INSTALL.
 versionTag=600beta
+ens_release=NO-TAG
+updatelang=EN
+updateplatform=pm32
 layoutCoreRoot=fg
 layoutInstallRoot=ensemble/freegeos/600beta/setup/install
 layoutWorld=system/distappl

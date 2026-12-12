@@ -535,6 +535,29 @@ if ($RealInfo{nightlymake} eq "y") {
 #
 # Add the custom gbuild arguments user wants to pass to gbuild
 #
+# Keep the release identifier separate from the DOS directory name.
+my $release = $ENV{GEOS_RELEASE_TAG} // "";
+if ($release !~ /\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/ || $release =~ /\.\z|^NO-TAG$/i) {
+    warn "Missing or invalid GEOS_RELEASE_TAG. Using NO-TAG.\n";
+    $release = "NO-TAG";
+}
+my $language = $RealInfo{language};
+my $platform = $ENV{TARGET_PLATFORM} || "pm32";
+my $distribution = $ENV{versionTag} // $ENV{VERSIONTAG};
+foreach my $arg (@ARGV) {
+    $distribution = $1 if $arg =~ /^versionTag=(.*)$/i;
+    $language = $1 if $arg =~ /^language=(.*)$/i;
+    $platform = $1 if $arg =~ /^target_platform=(.*)$/i;
+}
+die "Invalid target platform: $platform\n" unless $platform =~ /\A(?:rm16|pm16|pm32)\z/;
+if ($RealInfo{targetfile} eq "fg.build" && defined $distribution &&
+    ($distribution !~ /\A[A-Za-z0-9][A-Za-z0-9_-]{0,7}(?:\.[A-Za-z0-9_-]{1,3})?\z/ ||
+     $distribution =~ /\A(?:CON|NUL|PRN|AUX|COM[0-9]|LPT[0-9])(?:\.|\z)/i)) {
+    die "Invalid DOS distribution directory: $distribution\n";
+}
+$ENV{ENS_RELEASE} = $release;
+AddGbuildArg("updatelang", lc($language) eq "german" ? "DE" : "EN");
+AddGbuildArg("updateplatform", $platform);
 $GbuildArgs .= join(" ", @ARGV);
 
 #
@@ -1510,16 +1533,22 @@ sub GenerateFreeGEOSSetupCopyScript {
         next if ( $dosSourceRoot eq "SETUP\\ACTIVATE" &&
                   uc( $path ) eq "GFS.INI" );
 	print SETUP_COPY_SCRIPT "copy %1\\$dosSourceRoot\\$path $path\r\n";
+        if ($dosSourceRoot eq "SETUP\\ACTIVATE") {
+            # GSETUP.BAT keeps the marker when GS is 2.
+            print SETUP_COPY_SCRIPT "if errorlevel 1 set GS=2\r\n";
+        }
     }
 
     if ( $dosSourceRoot eq "SETUP\\ACTIVATE" ) {
+        # Leave the version payload unchanged for reuse on a downgrade.
+        print SETUP_COPY_SCRIPT "if not \"%BASEBOX_RELEASE_TAG%\"==\"\" echo Basebox %BASEBOX_RELEASE_TAG%>>VERSION.TXT\r\n";
         # Keep this last so CALL returns the writer's exit code.
         $ec = ( $RealInfo{ec} eq "y" );
         foreach $path ( @ARGV ) {
             $ec = ( $1 eq "true" ) if ( $path =~ /^ec=(true|false)$/ );
         }
         $path = $ec ? "NETEC.INI" : "NET.INI";
-        print SETUP_COPY_SCRIPT "%2\\GSETUP.EXE /WRITEGFS $path\r\n";
+        print SETUP_COPY_SCRIPT "if not \"%GS%\"==\"2\" %2\\GSETUP.EXE /WRITEGFS $path\r\n";
     }
 
     close( SETUP_COPY_SCRIPT );

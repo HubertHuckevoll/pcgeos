@@ -1,0 +1,563 @@
+/* Ensemble Update. The process thread owns the requests and package files. */
+@include <stdapp.goh>
+@include <iacp.goh>
+#include <Ansi/string.h>
+#include <Ansi/ctype.h>
+#include <Ansi/stdio.h>
+#include <system.h>
+#include <initfile.h>
+#include <hostif.h>
+#include <resource.h>
+#include <library.h>
+#include <htmldrv.h>
+#include <unzip.h>
+#include <fileEnum.h>
+#pragma code_seg("ContractCode")
+#include "contract.h"
+#pragma code_seg()
+
+@class UpdateProcessClass, GenProcessClass;
+    @message void MSG_EU_CHECK();
+    @message void MSG_EU_CHANNEL();
+    @message void MSG_EU_SELECT();
+    @message void MSG_EU_INSTALL();
+@endc;
+@classdecl UpdateProcessClass, neverSaved;
+
+@class UpdateApplicationClass, GenApplicationClass;
+@endc;
+@classdecl UpdateApplicationClass;
+
+@start AppResource;
+@object UpdateApplicationClass UpdateApp = {
+    GI_visMoniker = "Ensemble Update";
+    GI_comp = @Main;
+}
+@end AppResource;
+
+@start Interface;
+@object GenPrimaryClass Main = {
+    GI_states = @default & ~GS_USABLE;
+    GI_comp = @Channel, @Table, @Status, @Buttons;
+    HINT_PRIMARY_NO_FILE_MENU;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_CENTER_WINDOW;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenItemGroupClass Channel = {
+    GI_visMoniker = "Channel";
+    GI_comp = @Stable, @Beta, @Nightly;
+    GIGI_destination = process;
+    ATTR_GEN_ITEM_GROUP_STATUS_MSG = MSG_EU_CHANNEL;
+    GIGI_selection = 0;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenItemClass Stable = { GI_visMoniker = "stable"; GII_identifier = 0; }
+@object GenItemClass Beta = { GI_visMoniker = "beta"; GII_identifier = 1; }
+@object GenItemClass Nightly = { GI_visMoniker = "nightly"; GII_identifier = 2; }
+
+@object GenInteractionClass Table = {
+    GI_comp = @Component, @LocalLabel, @ServerLabel, @UpdateLabel,
+              @GeoLabel, @GeoLocal, @GeoServer, @GeoGroup,
+              @BoxLabel, @BoxLocal, @BoxServer, @BoxGroup;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_WRAP_AFTER_CHILD_COUNT = 4;
+    HINT_DIVIDE_WIDTH_EQUALLY;
+}
+@object GenGlyphClass Component = { GI_visMoniker = "Component"; }
+@object GenGlyphClass LocalLabel = { GI_visMoniker = "Local"; }
+@object GenGlyphClass ServerLabel = { GI_visMoniker = "Server"; }
+@object GenGlyphClass UpdateLabel = { GI_visMoniker = "Update?"; }
+@object GenGlyphClass GeoLabel = { GI_visMoniker = "PC/GEOS"; }
+@object GenGlyphClass BoxLabel = { GI_visMoniker = "Basebox"; }
+@object GenGlyphClass GeoLocal = { GI_visMoniker = "-"; }
+@object GenGlyphClass BoxLocal = { GI_visMoniker = "-"; }
+@object GenGlyphClass GeoServer = { GI_visMoniker = "-"; }
+@object GenGlyphClass BoxServer = { GI_visMoniker = "-"; }
+@object GenBooleanGroupClass GeoGroup = {
+    GI_comp = @GeoCheck;
+    GBGI_destination = process;
+    ATTR_GEN_BOOLEAN_GROUP_STATUS_MSG = MSG_EU_SELECT;
+    HINT_BOOLEAN_GROUP_CHECKBOX_STYLE;
+    GI_states = @default & ~GS_ENABLED;
+}
+@object GenBooleanClass GeoCheck = { GBI_identifier = 1; }
+@object GenBooleanGroupClass BoxGroup = {
+    GI_comp = @BoxCheck;
+    GBGI_destination = process;
+    ATTR_GEN_BOOLEAN_GROUP_STATUS_MSG = MSG_EU_SELECT;
+    HINT_BOOLEAN_GROUP_CHECKBOX_STYLE;
+    GI_states = @default & ~GS_ENABLED;
+}
+@object GenBooleanClass BoxCheck = { GBI_identifier = 2; }
+@object GenGlyphClass Status = { GI_visMoniker = " "; }
+@object GenInteractionClass Buttons = {
+    GI_comp = @Check, @Install, @ExitButton;
+    HINT_SEEK_REPLY_BAR;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass Check = {
+    GI_visMoniker = "Check";
+    GTI_destination = process;
+    GTI_actionMsg = MSG_EU_CHECK;
+}
+@object GenTriggerClass Install = {
+    GI_visMoniker = "Download & Install";
+    GI_states = @default & ~GS_ENABLED;
+    GTI_destination = process;
+    GTI_actionMsg = MSG_EU_INSTALL;
+}
+@object GenTriggerClass ExitButton = {
+    GI_visMoniker = "Exit";
+    GTI_destination = @UpdateApp;
+    GTI_actionMsg = MSG_META_QUIT;
+}
+@end Interface;
+
+@start Strings, data;
+@chunk char Unknown[] = "Unknown";
+@chunk char Untagged[] = "Build without Release-Tag";
+@chunk char Checking[] = "Checking for updates...";
+@chunk char NoChange[] = "No selectable update.";
+@chunk char Choose[] = "Select the versions to install.";
+@chunk char Unsupported[] = "Updates require PM32 in Basebox.";
+@chunk char Failed[] = "HTTPS request failed";
+@chunk char Invalid[] = "Invalid offer";
+@chunk char NeedLaunch[] = "Installation requires HostFS and recovery support.";
+@chunk char Pending[] = "Exit Ensemble and reopen it with the host launcher.";
+@chunk char GettingGeo[] = "Downloading PC/GEOS...";
+@chunk char GettingBox[] = "Downloading Basebox...";
+@chunk char PreparingGeo[] = "Checking and extracting PC/GEOS...";
+@chunk char PreparingBox[] = "Checking and extracting Basebox...";
+@chunk char BadGeo[] = "PC/GEOS package or destination is invalid.";
+@chunk char BadBox[] = "Basebox package or destination is invalid.";
+@chunk char DiskError[] = "Cannot save startup files. Restart for recovery.";
+@chunk char Blank[] = "-";
+@chunk char Partial[] = "One or more checks failed.";
+@end Strings;
+
+static Offer geo, box;
+static char language[5], platform[7];
+static word channel, available;
+static Boolean hasBox;
+static volatile Boolean silent;
+
+static void _pascal Text(optr obj, const char *textP)
+{
+    @call obj::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(textP, VUM_NOW);
+}
+
+static void _pascal Label(optr obj, optr label)
+{
+    MemLock(OptrToHandle(label));
+    Text(obj, LMemDeref(label));
+    MemUnlock(OptrToHandle(label));
+}
+
+static void _pascal Enable(optr obj, word enable)
+{
+    if (enable) {
+        @call obj::MSG_GEN_SET_ENABLED(VUM_NOW);
+    } else {
+        @call obj::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    }
+}
+
+static void _pascal ShowLocal(optr obj, Offer *offerP, word part)
+{
+    if (ValidTag(offerP->local, part)) {
+        Text(obj, offerP->local);
+    } else {
+        Label(obj, !strcmp(offerP->local, "NO-TAG") ? @Untagged : @Unknown);
+        *offerP->local = 0;
+    }
+}
+
+static Boolean _pascal SilentLaunch(MemHandle blockH)
+{
+    Boolean result;
+
+    if (!blockH) return FALSE;
+    result = ((AppLaunchBlock *)MemLock(blockH))->ALB_launchFlags &
+             ALF_NO_ACTIVATION_DIALOG;
+    MemUnlock(blockH);
+    return result;
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_META_IACP_NEW_CONNECTION
+ * DESCRIPTION: A desktop launch opens a check that is already in progress.
+ ***********************************************************************/
+@method UpdateApplicationClass, MSG_META_IACP_NEW_CONNECTION
+{
+    if (!justLaunched && silent && !SilentLaunch(appLaunchBlock)) {
+        silent = FALSE;
+        @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
+    }
+    @callsuper();
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_GEN_PROCESS_OPEN_APPLICATION
+ * DESCRIPTION: Read the active installation before the first check.
+ ***********************************************************************/
+@method UpdateProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    word size;
+
+    silent = SilentLaunch(launchBlock);
+    @callsuper();
+    hasBox = !SysGetDosEnvironment("BASEBOX_RELEASE_TAG", box.local, sizeof(box.local));
+    if (!hasBox) {
+        @call BoxLabel::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+        @call BoxLocal::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+        @call BoxServer::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+        @call BoxGroup::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+    }
+    if (InitFileReadStringBuffer("system", "versionTag", geo.local,
+                                 sizeof(geo.local), &size)) *geo.local = 0;
+    if (InitFileReadStringBuffer("system", "languageTag", language,
+                                 sizeof(language), &size) ||
+        (strcmp(language, "EN") && strcmp(language, "DE"))) *language = 0;
+    if (InitFileReadStringBuffer("system", "platform", platform,
+                                 sizeof(platform), &size)) *platform = 0;
+    if (InitFileReadInteger("ensupd", "channel", &channel) || channel > 2) channel = 0;
+    @call Channel::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(channel, FALSE);
+    ShowLocal(@GeoLocal, &geo, GEOS_PART);
+    if (hasBox) ShowLocal(@BoxLocal, &box, BOX_PART);
+    if (!silent) @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
+    @send, forceQueue self::MSG_EU_CHECK();
+}
+
+/* Only test builds can select another service origin. */
+#ifndef ENSUPD_ORIGIN
+#define ENSUPD_ORIGIN "https://service.bluewaysw.de"
+#endif
+
+static char requestURL[URL_SIZE];
+static PathName tempName, rootPath;
+static GeodeHandle httpH;
+
+#pragma code_seg("ServiceCode")
+static Boolean _pascal LoadHTTP(void)
+{
+    GeodeLoadError err = -1;
+
+    FilePushDir();
+    if (FileSetCurrentPath(URL_DRV_SP, URL_DRV_DIR)) {
+#ifdef DO_ERROR_CHECKING
+        httpH = GeodeUseLibrary("EC HTTP URL Driver", URL_DRV_PROTOMAJOR, 0, &err);
+#else
+        httpH = GeodeUseLibrary("HTTP URL Driver", URL_DRV_PROTOMAJOR, 0, &err);
+#endif
+    }
+    FilePopDir();
+    if (err != -1) httpH = 0;
+    return httpH != 0;
+}
+
+/***********************************************************************
+ * FUNCTION: Download
+ * DESCRIPTION: Check each destination before passing it to the URL driver.
+ *              The caller deletes the temporary file on every exit.
+ ***********************************************************************/
+static FileHandle _pascal Download(const char *urlP)
+{
+    word i, result;
+    MemHandle reqH;
+    FileHandle fileH;
+    URLRequestBlock *reqP;
+    ChunkHandle urlChunk, fileChunk;
+    char *nextP;
+    void *entryP;
+
+    *tempName = 0;
+    if (!httpH || !Https(urlP)) return 0;
+    if (urlP != requestURL) strcpy(requestURL, urlP);
+    strcpy(tempName, rootPath);
+    fileH = FileCreateTempFile(tempName, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
+    if (!fileH) {
+        *tempName = 0;
+        return 0;
+    }
+    if (FileClose(fileH, FALSE)) return 0;
+    entryP = ProcGetLibraryEntry(httpH, URL_ENTRY_MAIN);
+    if (!entryP) return 0;
+
+    for (i = 0; i <= 5 && Https(requestURL); i++) {
+        reqH = MemAllocLMem(LMEM_TYPE_GENERAL, sizeof(URLRequestBlock));
+        if (!reqH) break;
+        reqP = MemLock(reqH);
+        memset(&reqP->URB_reqFlags, 0, sizeof(*reqP) - sizeof(LMemBlockHeader));
+        urlChunk = LMemAlloc(reqH, strlen(requestURL) + 1);
+        fileChunk = LMemAlloc(reqH, strlen(tempName) + 1);
+        if (!urlChunk || !fileChunk) {
+            MemFree(reqH);
+            break;
+        }
+        strcpy(LMemDerefHandles(reqH, urlChunk), requestURL);
+        strcpy(LMemDerefHandles(reqH, fileChunk), tempName);
+        reqP = MemDeref(reqH);
+        reqP->URB_token = (dword)reqH << 16;
+        reqP->URB_reqFlags = URB_RQ_ALWAYS;
+        reqP->URB_url = urlChunk;
+        reqP->URB_file = fileChunk;
+        reqP->URB_laterDate = URL_TIME_UNKNOWN;
+        MemUnlock(reqH);
+        result = ((pcfm_URLDrvMain *)ProcCallFixedOrMovable_pascal)(reqH, 0, entryP);
+        reqP = MemLock(reqH);
+        if (reqP->URB_message && !OptrToChunk(reqP->URB_message)) {
+            MemFree(OptrToHandle(reqP->URB_message));
+        }
+        if (result & (URB_RF_FILE_REDIR | URB_RF_UNTOUCHED)) {
+            result = URL_RET_ABORTED;
+        }
+        result = URLRequestGetRet(result);
+        if (result == URL_RET_URL_REDIR) {
+            nextP = LMemDerefHandles(reqH, reqP->URB_url);
+            if (Https(nextP)) strcpy(requestURL, nextP);
+            else result = URL_RET_ABORTED;
+        }
+        MemFree(reqH);
+        if (result == URL_RET_FILE) return FileOpen(tempName, FILE_ACCESS_R | FILE_DENY_W);
+        if (result != URL_RET_URL_REDIR) break;
+    }
+    return 0;
+}
+
+static void _pascal RemoveDownload(FileHandle fileH)
+{
+    if (fileH) FileClose(fileH, FALSE);
+    if (*tempName) FileDelete(tempName);
+    *tempName = 0;
+}
+
+static const char *_pascal ChannelName(void)
+{
+    if (channel == 2) return "nightly";
+    if (channel == 1) return "beta";
+    return "stable";
+}
+
+static void _pascal CheckOffer(word part, Offer *offerP, optr server)
+{
+    FileHandle fileH;
+    MemHandle dataH;
+    dword size;
+    char *dataP;
+    Boolean valid = FALSE;
+
+    *offerP->tag = 0;
+    if (!BuildRequest(requestURL, ENSUPD_ORIGIN, part, ChannelName(), language,
+                      platform, offerP->local)) {
+        Label(server, @Invalid);
+        return;
+    }
+    fileH = Download(requestURL);
+    if (fileH) {
+        size = FileSize(fileH);
+        if (size && size < 4096) {
+            dataH = MemAlloc((word)size + 1, HF_DYNAMIC, HAF_ZERO_INIT);
+            if (dataH) {
+                dataP = MemLock(dataH);
+                if (FileRead(fileH, dataP, (word)size, FALSE) == size &&
+                    !memchr(dataP, 0, (word)size)) {
+                    valid = ParseOffer(dataP, ChannelName(), part, offerP);
+                }
+                MemFree(dataH);
+            }
+        }
+    }
+    RemoveDownload(fileH);
+    if (!valid) {
+        Label(server, fileH ? @Invalid : @Failed);
+        return;
+    }
+    Text(server, offerP->tag);
+    if (strcmp(offerP->local, offerP->tag)) available |= part;
+}
+
+#pragma code_seg()
+
+static word _pascal Selected(void)
+{
+    word selected;
+
+    selected = @call GeoGroup::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
+    selected |= @call BoxGroup::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
+    return selected & available;
+}
+
+static void _pascal Controls(word ready)
+{
+    Enable(@Check, ready);
+    Enable(@Channel, ready);
+    Enable(@GeoGroup, ready && (available & GEOS_PART));
+    Enable(@BoxGroup, ready && (available & BOX_PART));
+    Enable(@Install, ready && Selected());
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_EU_CHANNEL
+ * DESCRIPTION: Save one channel for manual and automatic checks.
+ ***********************************************************************/
+@method UpdateProcessClass, MSG_EU_CHANNEL
+{
+    word next;
+
+    next = @call Channel::MSG_GEN_ITEM_GROUP_GET_SELECTION();
+    if (next > 2 || next == channel) return;
+    available = 0;
+    Controls(FALSE);
+    channel = next;
+    InitFileWriteInteger("ensupd", "channel", channel);
+    InitFileCommit();
+    @send, forceQueue self::MSG_EU_CHECK();
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_EU_SELECT
+ * DESCRIPTION: Enable installation only for a current selection.
+ ***********************************************************************/
+@method UpdateProcessClass, MSG_EU_SELECT
+{
+    Enable(@Install, Selected());
+}
+#pragma code_seg("PackageCode")
+#include "package.h"
+#pragma code_seg()
+
+static Boolean _pascal Prepare(word part, Offer *offerP)
+{
+    FileHandle fileH;
+    MemHandle zipH = 0;
+    const char *stageP;
+    Boolean ok = FALSE;
+
+    stageP = part == GEOS_PART ? "FREEGEOS\\" STAGE : "BASEBOX\\" STAGE;
+    Label(@Status, part == GEOS_PART ? @GettingGeo : @GettingBox);
+    fileH = Download(offerP->url);
+    if (!fileH) {
+        Label(part == GEOS_PART ? @GeoServer : @BoxServer, @Failed);
+        Label(@Status, @Failed);
+    } else {
+        Label(@Status, part == GEOS_PART ? @PreparingGeo : @PreparingBox);
+        if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
+            !UnzInitUnzDesc(fileH, &zipH) && zipH) {
+            if (!FileCreateDir(stageP)) {
+                ok = ExtractTree(zipH, part, offerP);
+                if (!Missing(stageP) && !RemoveStage(stageP, 0)) ok = FALSE;
+            }
+            UnzDestroyUnzDesc(zipH);
+        }
+        if (!ok) Label(@Status, part == GEOS_PART ? @BadGeo : @BadBox);
+    }
+    RemoveDownload(fileH);
+    return ok;
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_EU_INSTALL
+ * DESCRIPTION: Prepare all selections before the first startup change.
+ ***********************************************************************/
+@method UpdateProcessClass, MSG_EU_INSTALL
+{
+    word selected = Selected();
+    word i;
+    MemHandle bufferH = 0;
+
+    if (!selected) return;
+    Controls(FALSE);
+    scripts = backups = 0;
+    FilePushDir();
+    if (!EnterRoot()) {
+        Label(@Status, @NeedLaunch);
+        available = 0;
+        goto done;
+    }
+    if (PendingUpdate()) {
+        Label(@Status, @Pending);
+        available = 0;
+        goto done;
+    }
+    bufferH = MemAlloc(CHUNK * 2, HF_DYNAMIC, HAF_ZERO_INIT);
+    if (!bufferH || !LoadHTTP()) {
+        Label(@Status, @Failed);
+        goto done;
+    }
+    ioP = MemLock(bufferH);
+    if ((selected & GEOS_PART) && !Prepare(GEOS_PART, &geo)) goto done;
+    if ((selected & BOX_PART) && !Prepare(BOX_PART, &box)) goto done;
+    if (CommitUpdate(selected)) {
+        Label(@Status, @Pending);
+        available = 0;
+    } else {
+        Label(@Status, @DiskError);
+        if (PendingUpdate()) available = 0;
+    }
+done:
+    for (i = 0; i < 3; i++) {
+        if (scripts & (1 << i)) FileDelete(files[i].stageP);
+        if (backups & (1 << i)) FileDelete(files[i].backupP);
+    }
+    if (httpH) GeodeFreeLibrary(httpH);
+    httpH = 0;
+    if (bufferH) MemFree(bufferH);
+    ioP = (void*)0;
+    FilePopDir();
+    Controls(TRUE);
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_EU_CHECK
+ * DESCRIPTION: Query both components independently on the process thread.
+ ***********************************************************************/
+@method UpdateProcessClass, MSG_EU_CHECK
+{
+    char *pathP = rootPath;
+    optr status = @Unsupported;
+
+    available = 0;
+    Controls(FALSE);
+    @call GeoGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
+    @call BoxGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
+    Label(@GeoServer, @Blank);
+    if (hasBox) Label(@BoxServer, @Blank);
+    if (!Supported(hasBox, platform)) goto done;
+    if (!FileConstructFullPath(&pathP, sizeof(rootPath), SP_TOP, "", TRUE) ||
+        strlen(rootPath) + 15 > sizeof(tempName)) {
+        status = @NeedLaunch;
+        goto done;
+    }
+    FilePushDir();
+    if (!EnterRoot()) status = @NeedLaunch;
+    else if (PendingUpdate()) status = @Pending;
+    else status = @Checking;
+    FilePopDir();
+    if (status == @Pending) goto done;
+    Label(@Status, @Checking);
+    if (!LoadHTTP()) {
+        Label(@GeoServer, @Failed);
+        Label(@BoxServer, @Failed);
+        status = @Failed;
+        goto done;
+    }
+    CheckOffer(GEOS_PART, &geo, @GeoServer);
+    CheckOffer(BOX_PART, &box, @BoxServer);
+    GeodeFreeLibrary(httpH);
+    httpH = 0;
+    if (status == @NeedLaunch) available = 0;
+    else if (!*geo.tag || !*box.tag) status = @Partial;
+    else status = available ? @Choose : @NoChange;
+done:
+    Label(@Status, status);
+    Controls(TRUE);
+    if (silent) {
+        if (available) {
+            silent = FALSE;
+            @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
+        } else {
+            @send, forceQueue application::MSG_META_QUIT();
+        }
+    }
+}

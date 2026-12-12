@@ -1,20 +1,26 @@
 # Ensemble Update staging tests
 
+Use a disposable PM32 installation for the runtime tests. Build EnsUpd with ENSUPD_ORIGIN set to the quoted HTTPS origin of the test server. Use the standard HTTP URL driver supplied with Ensemble.
+
+Use the current outer launchers and basebox.launch.templ.conf. Check that ENSUPD.VER contains the single ASCII byte 1. In the writable INI file, add ENSROOT=. to the drives list under [hostfs] and use drives.list = merged. The launcher must start Basebox in the Ensemble root. Keep the fixture binaries unchanged.
+
 ## 1. Prepare the fixture ZIPs
 
 1. Download `pcgeos-ensemble_nc.zip` for English and `pcgeos-ensemble_german.zip` for German from [PC/GEOS 6.0-beta1](https://github.com/bluewaysw/pcgeos/releases/tag/6.0-beta1). Download `pcgeos-basebox.zip` from [Basebox 2.2-beta1](https://github.com/bluewaysw/pcgeos-basebox/releases/tag/2.2-beta1). Extract each ZIP into its own working directory.
 2. From each PC/GEOS asset, copy `ENSEMBLE/FREEGEOS/600BETA1/` twice. Name the copies `GEOS1/` and `GEOS2/`. In each copy, set `versionTag` in `BOOT/NET.INI` to that directory name. Set `languageTag` to `EN` or `DE` and `platform` to `pm32` for the Basebox test installation. Put all three keys under `[system]` and preserve the original INI encoding and line endings. Copy the release’s `ENSEMBLE/SETUP.BAT` for each variant and change its `GSETUP` path to the matching directory under `FREEGEOS/`. Preserve the DOS line endings and the final newline.
 3. Copy the Basebox release’s `ENSEMBLE/BASEBOX/202BETA1/` twice. Name the copies `BBX1/` and `BBX2/`. For each variant, render `ENSEMBLE/BASEBOX/ensemble-run.sh` and `ensemble-run.cmd` from the launcher templates in `pcgeos-packaging` that implement `BASEBOX_RELEASE_TAG`. Set their default `BASEBOX_BUILD` to the corresponding directory. Preserve the existing host override and Unix execute permissions.
 4. Add `PATCHED.TXT` inside each renamed version directory. Use plain text with the component, upstream release, and fixture tag on separate lines. For example, use `Component=Basebox`, `Source=2.2-beta1`, and `Fixture=BBX2`. Keep the PC/GEOS image, Basebox binaries, and other payload files byte-for-byte identical to their release copies.
-5. Create one ZIP per variant with `ENSEMBLE/` at its root. Each PC/GEOS ZIP contains one `FREEGEOS/` version tree and `SETUP.BAT`. Each Basebox ZIP contains one `BASEBOX/` version tree and both Basebox starters under `BASEBOX/`. Preserve relative paths and Unix file modes when creating the ZIP. Inspect the entries with `unzip -l` and run `unzip -t` on each archive.
+5. Create one ZIP per variant with `ENSEMBLE/` at its root. Each PC/GEOS ZIP contains one `FREEGEOS/` version tree and `SETUP.BAT`. Each Basebox ZIP contains one `BASEBOX/` version tree and both Basebox starters under `BASEBOX/`. Include directory entries before their children. Preserve relative paths and Unix file modes when creating the ZIP. Inspect the entries with `unzip -l` and run `unzip -t` on each archive.
 
 Use the names `GEOS1-EN-pm32.zip`, `GEOS2-EN-pm32.zip`, `GEOS1-DE-pm32.zip`, `GEOS2-DE-pm32.zip`, `BBX1.zip`, and `BBX2.zip`. The same Basebox ZIP serves both languages.
+
+For nightly tests, use GEOS3 as the directory and 6.0-beta1 as the release tag. Use beta-2.2 for the Basebox directory and tag. Name the archives 6.0-beta1-EN-pm32.zip, 6.0-beta1-DE-pm32.zip and beta-2.2.zip. Check that the selected scripts use the directories and the requests use the release tags.
 
 ## 2. Serve the fixtures over HTTPS
 
 Choose a hostname reachable from the test installation and use a certificate that the test client trusts. Create a staging directory with `public/zips/` and put the fixture ZIPs there. Keep the TLS key outside `public/`.
 
-Save this example as `serve.py` in the staging directory. It uses Python 3 and serves the production paths. `stable` selects version 1. `beta` and `nightly` select version 2 for this fixture set.
+Save this example as `serve.py` in the staging directory. It uses Python 3 and serves the production paths. `stable` selects version 1. `beta` selects version 2. Use `nightly` to test the longer tags.
 
 ```python
 import json
@@ -28,7 +34,7 @@ from urllib.parse import parse_qs, urlsplit
 origin, cert_file, key_file = sys.argv[1:]
 origin = origin.rstrip('/')
 public = Path(__file__).resolve().parent / 'public'
-versions = {'stable': '1', 'beta': '2', 'nightly': '2'}
+versions = {'stable': '1', 'beta': '2', 'nightly': '3'}
 
 
 class StagingHandler(SimpleHTTPRequestHandler):
@@ -49,12 +55,12 @@ class StagingHandler(SimpleHTTPRequestHandler):
             platform = query.get('platform', [''])[0]
             if language not in ('EN', 'DE') or platform != 'pm32':
                 return self.send_error(400, 'Unsupported fixture')
-            tag = f'GEOS{number}'
+            tag = '6.0-beta1' if number == '3' else f'GEOS{number}'
             filename = f'{tag}-{language}-{platform}.zip'
             response['platform'] = platform
             suffix = f'?platform={platform}'
         elif request.path == '/pcgeos-basebox/update/latest':
-            tag = f'BBX{number}'
+            tag = 'beta-2.2' if number == '3' else f'BBX{number}'
             filename = f'{tag}.zip'
             suffix = ''
         else:

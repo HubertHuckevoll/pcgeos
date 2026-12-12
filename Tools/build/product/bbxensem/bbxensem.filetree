@@ -1623,6 +1623,7 @@ DIR (ENVAR(layoutCoreRoot)) {
 
 	DIR (ENVAR(layoutWorld)) {
 		Appl/GeoWrite/{dbcs}/write{ec}.geo GFS LOCALPC
+		Appl/EnsUpd/ensupd{ec}.geo GFS LOCALPC
 		Appl/GeoDraw/{dbcs}/draw{ec}.geo GFS LOCALPC
 		Appl/GeoCalc/{dbcs}/geocalc{ec}.geo GFS LOCALPC
 		Appl/GeoFile/{dbcs}/geofile{ec}.geo GFS LOCALPC
