@@ -46,15 +46,15 @@
 }
 @object GenItemGroupClass Channel = {
     GI_visMoniker = "Channel";
-    GI_comp = @Stable, @Beta, @Nightly;
+    GI_comp = @Release, @Beta, @Latest;
     GIGI_destination = process;
     ATTR_GEN_ITEM_GROUP_STATUS_MSG = MSG_EU_CHANNEL;
     GIGI_selection = 0;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
 }
-@object GenItemClass Stable = { GI_visMoniker = "stable"; GII_identifier = 0; }
+@object GenItemClass Release = { GI_visMoniker = "release"; GII_identifier = 0; }
 @object GenItemClass Beta = { GI_visMoniker = "beta"; GII_identifier = 1; }
-@object GenItemClass Nightly = { GI_visMoniker = "nightly"; GII_identifier = 2; }
+@object GenItemClass Latest = { GI_visMoniker = "latest"; GII_identifier = 2; }
 
 @object GenInteractionClass Table = {
     GI_comp = @Component, @LocalLabel, @ServerLabel, @UpdateLabel,
@@ -334,9 +334,9 @@ static void _pascal RemoveDownload(FileHandle fileH)
 
 static const char *_pascal ChannelName(void)
 {
-    if (channel == 2) return "nightly";
+    if (channel == 2) return "latest";
     if (channel == 1) return "beta";
-    return "stable";
+    return "release";
 }
 
 static void _pascal CheckOffer(word part, Offer *offerP, optr server)

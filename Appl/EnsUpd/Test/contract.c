@@ -14,8 +14,8 @@ static char url[URL_SIZE];
 int main(void)
 {
     char good[] = "{\"versionTag\":\"6.0-beta1\",\"url\":\"https://test/one\","
-                  "\"hash\":\"\",\"channel\":\"stable\",\"platform\":\"pm32\"}";
-    char bad[] = "{\"channel\":\"stable\",\"channel\":\"stable\","
+                  "\"hash\":\"\",\"channel\":\"release\",\"platform\":\"pm32\"}";
+    char bad[] = "{\"channel\":\"release\",\"channel\":\"release\","
                  "\"url\":\"https://test/two\",\"hash\":\"\",\"versionTag\":\"2\"}";
     char ini[] = "[system]\r\nversionTag = GEOS1\r\nlanguageTag=EN\r\nplatform=pm32\r\n";
     char wrong[] = "[system]\nversionTag=GEOS1\nlanguageTag=DE\nplatform=pm32\n";
@@ -31,11 +31,14 @@ int main(void)
     assert(!Https("https://test/x\r\n") && Https("https://test:8443/x?a=b"));
     assert(BuildRequest(url, "https://test", GEOS_PART, "beta", "", "pm32", ""));
     assert(!strcmp(url, "https://test/pcgeos/update/latest?channel=beta&platform=pm32"));
-    assert(BuildRequest(url, "https://test", BOX_PART, "stable", "", "", "BBX2"));
-    assert(!strcmp(url, "https://test/pcgeos-basebox/update/latest?channel=stable&versionTag=BBX2"));
-    assert(ParseOffer(good, "stable", GEOS_PART, &offer));
+    assert(BuildRequest(url, "https://test", GEOS_PART, "latest", "DE", "pm32", "GEOS1"));
+    assert(!strcmp(url, "https://test/pcgeos/update/latest?channel=latest"
+                        "&language=DE&platform=pm32&versionTag=GEOS1"));
+    assert(BuildRequest(url, "https://test", BOX_PART, "release", "", "", "BBX2"));
+    assert(!strcmp(url, "https://test/pcgeos-basebox/update/latest?channel=release&versionTag=BBX2"));
+    assert(ParseOffer(good, "release", GEOS_PART, &offer));
     assert(!strcmp(offer.tag, "6.0-beta1") && !strcmp(offer.url, "https://test/one"));
-    assert(!ParseOffer(bad, "stable", BOX_PART, &offer));
+    assert(!ParseOffer(bad, "release", BOX_PART, &offer));
     assert(Metadata(ini, "GEOS1", "", "pm32"));
     assert(!Metadata(wrong, "GEOS1", "", "pm32"));
     strcpy(path, "BASEBOX/foo/../outside");
