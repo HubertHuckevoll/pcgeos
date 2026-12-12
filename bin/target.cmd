@@ -42,6 +42,10 @@ set OLD_PATH=%cd%
 cd /D %destdir%\localpc
 del /F "%destdir%\localpc\IPX_STAT.TXT"
 del /F ensemble\init.bat
+rem A development Basebox has no packaged release tag.
+for %%B in ("%BASEBOX%") do if /I "%%~nB"=="basebox" (
+   echo set BASEBOX_RELEASE_TAG=NO-TAG>> ensemble\init.bat
+)
 IF DEFINED GEOS_CENTRAL_STORAGE (
    echo mount s: %GEOS_CENTRAL_STORAGE% >> ensemble\init.bat
 )

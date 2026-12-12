@@ -19,6 +19,10 @@ int main(void)
                  "\"url\":\"https://test/two\",\"hash\":\"\",\"versionTag\":\"2\"}";
     char ini[] = "[system]\r\nversionTag = GEOS1\r\nlanguageTag=EN\r\nplatform=pm32\r\n";
     char wrong[] = "[system]\nversionTag=GEOS1\nlanguageTag=DE\nplatform=pm32\n";
+    char preview[] = "{\"versionTag\":\"6.0.1\",\"url\":\"https://test/one\","
+                     "\"hash\":\"\",\"channel\":\"beta\"}";
+    char mismatch[] = "{\"versionTag\":\"6.0.1\",\"url\":\"https://test/one\","
+                      "\"hash\":\"\",\"channel\":\"beta\",\"platform\":\"pm16\"}";
     char path[200];
 
     assert(!Supported(1, "rm16") && !Supported(1, "pm16"));
@@ -38,6 +42,14 @@ int main(void)
     assert(!strcmp(url, "https://test/pcgeos-basebox/update/latest?channel=release&versionTag=BBX2"));
     assert(ParseOffer(good, "release", GEOS_PART, &offer));
     assert(!strcmp(offer.tag, "6.0-beta1") && !strcmp(offer.url, "https://test/one"));
+    assert(!ParseOffer(preview, "beta", GEOS_PART, &offer));
+    assert(!strcmp(offer.tag, "6.0.1") && !*offer.url);
+    assert(!ParseOffer(mismatch, "beta", GEOS_PART, &offer));
+    assert(!*offer.tag && !*offer.url);
+    strcpy(path, "FREEGEOS\\600BETA\\BOOT");
+    assert(BuildLabel(path) && !strcmp(path, "600BETA (NO-TAG)"));
+    strcpy(path, "FREEGEOS\\..\\BOOT");
+    assert(!BuildLabel(path));
     assert(!ParseOffer(bad, "release", BOX_PART, &offer));
     assert(Metadata(ini, "GEOS1", "", "pm32"));
     assert(!Metadata(wrong, "GEOS1", "", "pm32"));

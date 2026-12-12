@@ -38,31 +38,79 @@
 @start Interface;
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
-    GI_comp = @Channel, @Table, @Status, @Buttons;
+    GI_comp = @ChannelRow, @Table, @Status, @Buttons;
+    HINT_CUSTOM_CHILD_SPACING = 6;
     HINT_PRIMARY_NO_FILE_MENU;
     HINT_SIZE_WINDOW_AS_DESIRED;
     HINT_CENTER_WINDOW;
     HINT_ORIENT_CHILDREN_VERTICALLY;
 }
-@object GenItemGroupClass Channel = {
+@object GenInteractionClass ChannelRow = {
     GI_visMoniker = "Channel";
+    GI_comp = @Channel;
+    HINT_PLACE_MONIKER_TO_LEFT;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_LEFT_JUSTIFY_CHILDREN;
+}
+@object GenItemGroupClass Channel = {
     GI_comp = @Release, @Beta, @Latest;
     GIGI_destination = process;
     ATTR_GEN_ITEM_GROUP_STATUS_MSG = MSG_EU_CHANNEL;
     GIGI_selection = 0;
-    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_ITEM_GROUP_MINIMIZE_SIZE;
+    HINT_ITEM_GROUP_DISPLAY_CURRENT_SELECTION;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
 }
 @object GenItemClass Release = { GI_visMoniker = "release"; GII_identifier = 0; }
 @object GenItemClass Beta = { GI_visMoniker = "beta"; GII_identifier = 1; }
 @object GenItemClass Latest = { GI_visMoniker = "latest"; GII_identifier = 2; }
 
+/* Keep each heading in the same column as its values. */
 @object GenInteractionClass Table = {
-    GI_comp = @Component, @LocalLabel, @ServerLabel, @UpdateLabel,
-              @GeoLabel, @GeoLocal, @GeoServer, @GeoGroup,
-              @BoxLabel, @BoxLocal, @BoxServer, @BoxGroup;
+    GI_comp = @Components, @LocalVersions, @ServerVersions, @Selections;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
-    HINT_WRAP_AFTER_CHILD_COUNT = 4;
-    HINT_DIVIDE_WIDTH_EQUALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+    HINT_CUSTOM_CHILD_SPACING = 14;
+    HINT_INCLUDE_ENDS_IN_CHILD_SPACING;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
+    HINT_BORDERED_GROUP_STYLE;
+}
+@object GenInteractionClass Components = {
+    GI_comp = @Component, @GeoLabel, @BoxLabel;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_DIVIDE_HEIGHT_EQUALLY;
+    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_LEFT_JUSTIFY_CHILDREN;
+}
+@object GenInteractionClass LocalVersions = {
+    GI_comp = @LocalLabel, @GeoLocal, @BoxLocal;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_DIVIDE_HEIGHT_EQUALLY;
+    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenInteractionClass ServerVersions = {
+    GI_comp = @ServerLabel, @GeoServer, @BoxServer;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_DIVIDE_HEIGHT_EQUALLY;
+    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenInteractionClass Selections = {
+    GI_comp = @UpdateLabel, @GeoGroup, @BoxGroup;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_DIVIDE_HEIGHT_EQUALLY;
+    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenGlyphClass Component = { GI_visMoniker = "Component"; }
 @object GenGlyphClass LocalLabel = { GI_visMoniker = "Local"; }
@@ -93,8 +141,7 @@
 @object GenGlyphClass Status = { GI_visMoniker = " "; }
 @object GenInteractionClass Buttons = {
     GI_comp = @Check, @Install, @ExitButton;
-    HINT_SEEK_REPLY_BAR;
-    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_MAKE_REPLY_BAR;
 }
 @object GenTriggerClass Check = {
     GI_visMoniker = "Check";
@@ -120,7 +167,9 @@
 @chunk char Checking[] = "Checking for updates...";
 @chunk char NoChange[] = "No selectable update.";
 @chunk char Choose[] = "Select the versions to install.";
-@chunk char Unsupported[] = "Updates require PM32 in Basebox.";
+@chunk char Unsupported[] = "Updates require PM32.";
+@chunk char MissingBox[] = "Start Basebox with BASEBOX_RELEASE_TAG set.";
+@chunk char NoPlatform[] = "The PC/GEOS offer has no platform.";
 @chunk char Failed[] = "HTTPS request failed";
 @chunk char Invalid[] = "Invalid offer";
 @chunk char NeedLaunch[] = "Installation requires HostFS and recovery support.";
@@ -165,12 +214,24 @@ static void _pascal Enable(optr obj, word enable)
 
 static void _pascal ShowLocal(optr obj, Offer *offerP, word part)
 {
+    char path[40];
+    word size;
+
     if (ValidTag(offerP->local, part)) {
         Text(obj, offerP->local);
-    } else {
-        Label(obj, !strcmp(offerP->local, "NO-TAG") ? @Untagged : @Unknown);
-        *offerP->local = 0;
+        return;
     }
+    if (strcmp(offerP->local, "NO-TAG")) {
+        Label(obj, @Unknown);
+    } else if (part == GEOS_PART &&
+               !InitFileReadStringBuffer("gfs", "bootstrapPath", path, sizeof(path), &size) &&
+               BuildLabel(path)) {
+        /* The distribution identifies a local build only. Never send it. */
+        Text(obj, path);
+    } else {
+        Label(obj, @Untagged);
+    }
+    *offerP->local = 0;
 }
 
 static Boolean _pascal SilentLaunch(MemHandle blockH)
@@ -347,7 +408,7 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
     char *dataP;
     Boolean valid = FALSE;
 
-    *offerP->tag = 0;
+    *offerP->tag = *offerP->url = 0;
     if (!BuildRequest(requestURL, ENSUPD_ORIGIN, part, ChannelName(), language,
                       platform, offerP->local)) {
         Label(server, @Invalid);
@@ -369,12 +430,12 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
         }
     }
     RemoveDownload(fileH);
-    if (!valid) {
+    if (!*offerP->tag) {
         Label(server, fileH ? @Invalid : @Failed);
         return;
     }
     Text(server, offerP->tag);
-    if (strcmp(offerP->local, offerP->tag)) available |= part;
+    if (valid && strcmp(offerP->local, offerP->tag)) available |= part;
 }
 
 #pragma code_seg()
@@ -515,7 +576,7 @@ done:
 @method UpdateProcessClass, MSG_EU_CHECK
 {
     char *pathP = rootPath;
-    optr status = @Unsupported;
+    optr status = hasBox ? @Unsupported : @MissingBox;
 
     available = 0;
     Controls(FALSE);
@@ -547,8 +608,11 @@ done:
     GeodeFreeLibrary(httpH);
     httpH = 0;
     if (status == @NeedLaunch) available = 0;
-    else if (!*geo.tag || !*box.tag) status = @Partial;
-    else status = available ? @Choose : @NoChange;
+    if (*geo.tag && !*geo.url) status = @NoPlatform;
+    else if (status == @Checking) {
+        if (!*geo.tag || !*box.tag) status = @Partial;
+        else status = available ? @Choose : @NoChange;
+    }
 done:
     Label(@Status, status);
     Controls(TRUE);

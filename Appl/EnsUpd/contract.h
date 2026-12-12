@@ -121,6 +121,7 @@ static int _pascal ParseOffer(char *p, const char *channelP, word part, Offer *o
     char *keyP, *valueP, *tagP = (void*)0, *urlP = (void*)0;
     word seen = 0, bit;
 
+    *offerP->tag = *offerP->url = 0;
     p = SkipSpace(p);
     if (*p++ != '{') return 0;
     for (;;) {
@@ -151,8 +152,10 @@ static int _pascal ParseOffer(char *p, const char *channelP, word part, Offer *o
         if (*p == '}') break;
         if (*p++ != ',') return 0;
     }
-    if (*SkipSpace(p + 1) || seen != (part == GEOS_PART ? 31 : 15)) return 0;
+    if (*SkipSpace(p + 1) || (seen & 15) != 15) return 0;
     strcpy(offerP->tag, tagP);
+    /* A missing platform permits display only. Do not retain a download URL. */
+    if (part == GEOS_PART && !(seen & 16)) return 0;
     strcpy(offerP->url, urlP);
     return 1;
 }
@@ -165,6 +168,23 @@ static int _pascal DosName(const char *p)
     if (!dotP) return strlen(p) <= 8;
     return dotP - p <= 8 && dotP[1] && strlen(dotP + 1) <= 3 &&
            !strchr(dotP + 1, '.');
+}
+
+/* GSetup writes FREEGEOS\\<distribution>\\BOOT in GFS.INI. */
+static int _pascal BuildLabel(char *pathP)
+{
+    char *dirP, *endP;
+
+    dirP = strchr(pathP, '\\');
+    if (!dirP) return 0;
+    *dirP++ = 0;
+    endP = strchr(dirP, '\\');
+    if (!endP || !SameName(pathP, "FREEGEOS") || !SameName(endP + 1, "BOOT")) return 0;
+    *endP = 0;
+    if (!DosName(dirP) || !ValidTag(dirP, GEOS_PART)) return 0;
+    memmove(pathP, dirP, strlen(dirP) + 1);
+    strcat(pathP, " (NO-TAG)");
+    return 1;
 }
 
 /* Check the exact components before converting ZIP separators to GEOS. */
