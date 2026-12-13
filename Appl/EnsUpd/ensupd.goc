@@ -281,6 +281,15 @@ static Boolean _pascal SilentLaunch(MemHandle blockH)
 }
 
 /***********************************************************************
+ * MESSAGE: MSG_GEN_PROCESS_CREATE_NEW_STATE_FILE
+ * DESCRIPTION: Do not save the update window for the next session.
+ ***********************************************************************/
+@method UpdateProcessClass, MSG_GEN_PROCESS_CREATE_NEW_STATE_FILE
+{
+    return NullHandle;
+}
+
+/***********************************************************************
  * MESSAGE: MSG_GEN_PROCESS_OPEN_APPLICATION
  * DESCRIPTION: Read the active installation before the first check.
  ***********************************************************************/
