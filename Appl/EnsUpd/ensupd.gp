@@ -18,5 +18,6 @@ library minizip
 resource AppResource ui-object
 resource Interface ui-object
 resource Strings lmem read-only shared
+resource MonikerResource lmem read-only shared
 
 export UpdateApplicationClass

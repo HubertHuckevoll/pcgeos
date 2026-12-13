@@ -35,8 +35,14 @@
 @classdecl UpdateApplicationClass;
 
 @start AppResource;
+@visMoniker UpdateText = "Ensemble Update";
+
 @object UpdateApplicationClass UpdateApp = {
-    GI_visMoniker = "Ensemble Update";
+    GI_visMoniker = list {
+        @UpdateText, @LeafVGAMoniker, @LeafMonoMoniker, @LeafEGAMoniker,
+        @LeafHGCMoniker, @LeafCGAMoniker, @LeafToolMoniker,
+        @LeafToolMonoMoniker, @LeafToolCGAMoniker
+    };
     GI_comp = @Main;
 }
 @end AppResource;
@@ -206,6 +212,10 @@ typedef struct {
     GR_END_GSTRING
 };
 @end Strings;
+
+@start MonikerResource, data;
+@include "Art/token.goh"
+@end MonikerResource;
 
 static Offer geo, box;
 static char language[5], platform[7];

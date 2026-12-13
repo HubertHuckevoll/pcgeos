@@ -44,6 +44,7 @@ def build(work):
     obj = work / 'Installed' / APP
     obj.mkdir(parents=True)
     (work / APP).mkdir(parents=True)
+    (work / APP / 'Art').symlink_to(REPO / APP / 'Art')
     for name in ['Include', 'CInclude', 'Library', 'Tools', 'bin', 'Installed/Include']:
         (work / name).symlink_to(REPO / name)
     for name in ['ensupd.gp', 'contract.h', 'package.h']:
