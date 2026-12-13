@@ -1,27 +1,25 @@
 # Goal
-Correct the color for the three EnsUpdTest fixtures.
-Show older available tags in dark red and newer tags in dark green.
+Add space around the controls and between groups without changing alignment.
+Replace the menu with a visible channel selector above the version table.
+Use the full window width for the selector. Center the leaf beside the table. Keep progress and status separate.
 
 # Plan
-Comparison, display, documentation, tests, builds and staging are complete.
+Layout, builds and staging complete.
 
 # Progress
-CompareTags compares numeric fields and release stages. ServerTag selects
-the color. The 16-color and monochrome displays use standard colors and bold.
+The Channel row and its drop-down list both request the available width.
 
 # Decisions
-Keep installation eligibility separate. Use normal text for unknown order or equality.
+Reuse the channel identifiers, selection handler and saved preference.
 
 # Validation
-Watcom tests passed for all 18 staging pairs and the regular comparison. Regular and staging EC and NC builds linked with
-the existing fixed memory warning. Updated EnsUpdTest. GEOS stayed stopped.
+Regular and staging EC and NC builds linked with the existing fixed memory warning. Updated EnsUpdTest after the app closed. Verified the test URL.
 
 # Open issues
-The service supplies no release sequence. Tags with unrelated prefixes
-have no known order outside the staging fixtures.
+Visual inspection requires a running system.
 
 # Current state
-Completed. EnsUpdTest uses the fixture sequence only for tag comparison.
+ChannelRow spans Main above the leaf and table. Staging is complete. The window has 4 extra pixels on each side and the button row has 2. Neither has extra bottom padding.
 
 # Next steps
-None. Visual checks are in test.md.
+See test.md for visual checks.

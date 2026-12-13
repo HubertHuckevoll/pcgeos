@@ -50,8 +50,9 @@
 @start Interface;
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
-    GI_comp = @ChannelMenu, @VersionRow, @ProgressGroup, @Buttons;
-    HINT_CUSTOM_CHILD_SPACING = 6;
+    GI_comp = @ChannelRow, @VersionRow, @ProgressGroup, @Buttons;
+    HINT_CUSTOM_EXTRA_MARGINS = { 4, 4, 4, 0 };
+    HINT_CUSTOM_CHILD_SPACING = 8;
     HINT_PRIMARY_NO_FILE_MENU;
     ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
     HINT_DISPLAY_NOT_RESIZABLE;
@@ -59,18 +60,22 @@
     HINT_CENTER_WINDOW;
     HINT_ORIENT_CHILDREN_VERTICALLY;
 }
-@object GenInteractionClass ChannelMenu = {
-    GI_visMoniker = 'C', "Channel";
+@object GenInteractionClass ChannelRow = {
+    GI_visMoniker = 'C', "Channel:";
     GI_comp = @Channel;
-    GII_visibility = GIV_POPUP;
-    GII_type = GIT_PROPERTIES;
-    HINT_SEEK_MENU_BAR;
+    HINT_PLACE_MONIKER_TO_LEFT;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_LEFT_JUSTIFY_CHILDREN;
 }
 @object GenItemGroupClass Channel = {
     GI_comp = @Release, @Beta, @Latest;
     GIGI_destination = process;
     ATTR_GEN_ITEM_GROUP_STATUS_MSG = MSG_EU_CHANNEL;
     GIGI_selection = 0;
+    HINT_ITEM_GROUP_MINIMIZE_SIZE;
+    HINT_ITEM_GROUP_DISPLAY_CURRENT_SELECTION;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
 }
 @object GenItemClass Release = { GI_visMoniker = 'R', "Release"; GII_identifier = 0; }
 @object GenItemClass Beta = { GI_visMoniker = 'B', "Beta"; GII_identifier = 1; }
@@ -82,6 +87,7 @@
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_CUSTOM_CHILD_SPACING = 14;
+    HINT_CUSTOM_EXTRA_MARGINS = { 0, 3, 0, 3 };
     HINT_INCLUDE_ENDS_IN_CHILD_SPACING;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
@@ -143,11 +149,13 @@
     HINT_ORIENT_CHILDREN_VERTICALLY;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_DONT_FULL_JUSTIFY_CHILDREN;
-    HINT_CUSTOM_CHILD_SPACING = 2;
+    HINT_CUSTOM_CHILD_SPACING = 4;
 }
 @object GenInteractionClass Buttons = {
     GI_comp = @Check, @Install, @ExitButton;
     HINT_MAKE_REPLY_BAR;
+    HINT_CUSTOM_CHILD_SPACING = 8;
+    HINT_CUSTOM_EXTRA_MARGINS = { 2, 2, 2, 0 };
 }
 @object GenTriggerClass Check = {
     GI_visMoniker = "Check";
@@ -173,7 +181,7 @@
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_CENTER_CHILDREN_VERTICALLY;
-    HINT_CUSTOM_CHILD_SPACING = 8;
+    HINT_CUSTOM_CHILD_SPACING = 12;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
@@ -680,7 +688,7 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
 static void _pascal Controls(word ready)
 {
     Enable(@Check, ready);
-    Enable(@ChannelMenu, ready);
+    Enable(@ChannelRow, ready);
     Enable(@Install, ready && available);
 
     if (ready) {
