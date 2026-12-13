@@ -1,30 +1,27 @@
 # Goal
-Place the leaf to the left of the version table. Center it vertically.
-Add eight leaf monikers per appicon.md. Keep the text and leave GEOS stopped.
+Correct the color for the three EnsUpdTest fixtures.
+Show older available tags in dark red and newer tags in dark green.
 
 # Plan
-Source inspection, conversion, layout, builds and staging are complete.
+Comparison, display, documentation, tests, builds and staging are complete.
 
 # Progress
-Added the editable PCX, conversion commands, token.goh, and a movable resource.
-Updated both build dependencies. Verified send ensupd and the final c in swat.rc.
-The staging script links Art. Replaced only the NC geode in EnsUpdTest.
+CompareTags compares numeric fields and release stages. ServerTag selects
+the color. The 16-color and monochrome displays use standard colors and bold.
 
 # Decisions
-Use leaf1 for files and leaf2 for tools. Use HGC resolution for shared mono.
+Keep installation eligibility separate. Use normal text for unknown order or equality.
 
 # Validation
-Both conversion stages reproduced the files byte for byte. Tests/icons.py
-checked the metadata, lengths, rows, masks and pixels. Reviewed the previews.
-Verified the staging URL and all eight bitmap payloads in the installed test geode.
-EC and NC linked. Glue warned about the 1376-byte fixed dgroup. The separate
-moniker resource is movable. No runtime test was requested.
+Watcom tests passed for all 18 staging pairs and the regular comparison. Regular and staging EC and NC builds linked with
+the existing fixed memory warning. Updated EnsUpdTest. GEOS stayed stopped.
 
 # Open issues
-CGA loses fine detail. Mono EGA displays the HGC graphic slightly shorter.
+The service supplies no release sequence. Tags with unrelated prefixes
+have no known order outside the staging fixtures.
 
 # Current state
-Completed. VersionRow holds the leaf and table. Both local and staging builds linked. Leave this checkpoint out of the commit.
+Completed. EnsUpdTest uses the fixture sequence only for tag comparison.
 
 # Next steps
-None. The staged geode has the local test URL. GEOS stayed stopped.
+None. Visual checks are in test.md.

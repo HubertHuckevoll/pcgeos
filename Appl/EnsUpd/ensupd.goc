@@ -601,8 +601,10 @@ static void _pascal ServerTag(optr server, Offer *offerP, word part)
     word length, size;
     byte data[2 * (sizeof(OpDrawText) + TAG_SIZE) + 1];
     OpDrawText *drawP;
+    int order;
 
-    if (!(available & part)) {
+    order = (available & part) ? CompareTags(offerP->tag, offerP->local) : 0;
+    if (!order) {
         Text(server, offerP->tag);
         return;
     }
@@ -611,7 +613,11 @@ static void _pascal ServerTag(optr server, Offer *offerP, word part)
     size = 0;
     if (display >= DC_COLOR_4) {
         data[size++] = GR_SET_TEXT_COLOR_INDEX;
-        data[size++] = display >= DC_COLOR_8 ? C_R0_G2_B0 : C_GREEN;
+        if (display >= DC_COLOR_8) {
+            data[size++] = order > 0 ? C_R0_G2_B0 : C_R2_G0_B0;
+        } else {
+            data[size++] = order > 0 ? C_GREEN : C_RED;
+        }
     }
     length = strlen(offerP->tag);
     drawP = (OpDrawText *)(data + size);

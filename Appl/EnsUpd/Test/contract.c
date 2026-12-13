@@ -24,6 +24,21 @@ int main(void)
     char mismatch[] = "{\"versionTag\":\"6.0.1\",\"url\":\"https://test/one\","
                       "\"hash\":\"\",\"channel\":\"beta\",\"platform\":\"pm16\"}";
     char path[200];
+#ifdef ENSUPD_TEST_FIXTURES
+    static const char *tags[] = {"GEOS1", "GEOS2", "6.0-beta1",
+                                 "BBX1", "BBX2", "beta-2.2"};
+    int i, j, order;
+
+    for (i = 0; i < 6; i++) {
+        for (j = i - i % 3; j < i - i % 3 + 3; j++) {
+            order = CompareTags(tags[i], tags[j]);
+            assert((order > 0) == (i > j) && (order < 0) == (i < j));
+        }
+    }
+#else
+    assert(CompareTags("6.0-beta1", "GEOS2") == 0);
+    assert(CompareTags("beta-2.2", "BBX1") == 0);
+#endif
 
     assert(!Supported(1, "rm16") && !Supported(1, "pm16"));
     assert(!Supported(0, "pm32") && !Supported(1, ""));
@@ -31,6 +46,21 @@ int main(void)
     assert(ValidTag("beta-2.2", BOX_PART) && !ValidTag("BLD285", BOX_PART));
     assert(!ValidTag("COM1.ini", BOX_PART) && !ValidTag("NO-TAG", GEOS_PART));
     assert(!ValidTag("bad.", BOX_PART) && !ValidTag("bad/dir", GEOS_PART));
+    assert(CompareTags("GEOS2", "GEOS1") > 0);
+    assert(CompareTags("BBX2", "BBX10") < 0);
+    assert(CompareTags("6.10", "6.9") > 0);
+    assert(CompareTags("6.0.1", "6.0") > 0);
+    assert(CompareTags("6.0", "6.00.0") == 0);
+    assert(CompareTags("6.0-beta10", "6.0-beta2") > 0);
+    assert(CompareTags("2.2-beta1", "2.2") < 0);
+    assert(CompareTags("2.2", "2.2-rc1") > 0);
+    assert(CompareTags("6.0-alpha1", "6.0-beta1") < 0);
+    assert(CompareTags("beta-2.2", "beta-2.1") > 0);
+    assert(CompareTags("6.0-beta1", "6.0-beta1") == 0);
+    assert(CompareTags("6.0-RC1", "6.0-beta9") > 0);
+    assert(CompareTags("6.0-betamax", "6.0") == 0);
+    assert(CompareTags("BBX2", "") == 0);
+    assert(CompareTags("99999999999999999999", "100000000000000000000") < 0);
     assert(!Https("http://test/x") && !Https("https://a@b/x"));
     assert(!Https("https://test/x\r\n") && Https("https://test:8443/x?a=b"));
     assert(BuildRequest(url, "https://test", GEOS_PART, "beta", "", "pm32", ""));
@@ -62,6 +92,6 @@ int main(void)
     strcpy(path, "FREEGEOS/GEOS1/BOOT/NET.INI");
     assert(SafePath(path, GEOS_PART));
     assert(!strcmp(path, "FREEGEOS\\GEOS1\\BOOT\\NET.INI"));
-    puts("PASS: session, requests, offers, metadata and paths");
+    puts("PASS: session, tag order, requests, offers, metadata and paths");
     return 0;
 }

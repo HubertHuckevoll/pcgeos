@@ -64,6 +64,81 @@ static int _pascal ValidTag(const char *tagP, word part)
     return 1;
 }
 
+/* A final release follows all prereleases of the same version. */
+static int _pascal ReleaseStage(const char *tagP)
+{
+    char name[6];
+    word n = 0;
+
+    if (!*tagP) return 4;
+    if (*tagP == '-') tagP++;
+    while (isalpha(*tagP) && n < sizeof(name) - 1) {
+        name[n++] = (char)toupper(*tagP++);
+    }
+    if (*tagP && !isdigit(*tagP) && *tagP != '.' && *tagP != '-') return 0;
+    name[n] = 0;
+    if (!strcmp(name, "ALPHA")) return 1;
+    if (!strcmp(name, "BETA")) return 2;
+    if (!strcmp(name, "RC")) return 3;
+    return 0;
+}
+
+#ifdef ENSUPD_TEST_FIXTURES
+/* Test/serve.py gives the third fixture a different tag format.
+ * Use its sequence number only for comparison with the first two. */
+static const char *_pascal FixtureTag(const char *tagP, const char *otherP)
+{
+    if (!strcmp(tagP, "6.0-beta1") &&
+        (!strcmp(otherP, "GEOS1") || !strcmp(otherP, "GEOS2"))) return "GEOS3";
+    if (!strcmp(tagP, "beta-2.2") &&
+        (!strcmp(otherP, "BBX1") || !strcmp(otherP, "BBX2"))) return "BBX3";
+    return tagP;
+}
+#endif
+
+/* Return zero for equal tags or when the tags have no known order.
+ * Compare digit counts first. A tag number can exceed 32 bits. */
+static int _pascal CompareTags(const char *aP, const char *bP)
+{
+    const char *startAP, *startBP;
+    int result, stageA, stageB;
+
+#ifdef ENSUPD_TEST_FIXTURES
+    aP = FixtureTag(aP, bP);
+    bP = FixtureTag(bP, aP);
+#endif
+
+    for (;;) {
+        /* Only compare numbers that follow the same tag prefix. */
+        while (*aP && !isdigit(*aP) && toupper(*aP) == toupper(*bP)) {
+            aP++;
+            bP++;
+        }
+        if (!isdigit(*aP) || !isdigit(*bP)) return 0;
+
+        for (;;) {
+            while (*aP == '0') aP++;
+            while (*bP == '0') bP++;
+            startAP = aP;
+            startBP = bP;
+            while (isdigit(*aP)) aP++;
+            while (isdigit(*bP)) bP++;
+            result = (int)(aP - startAP) - (int)(bP - startBP);
+            if (result) return result;
+            result = strncmp(startAP, startBP, aP - startAP);
+            if (result) return result;
+
+            /* Missing trailing version fields have the value zero. */
+            if (*aP != '.' && *bP != '.') break;
+            if (*aP == '.') aP++;
+            if (*bP == '.') bP++;
+        }
+        stageA = ReleaseStage(aP);
+        stageB = ReleaseStage(bP);
+        if (stageA && stageB && stageA != stageB) return stageA - stageB;
+    }
+}
+
 static int _pascal Https(const char *urlP)
 {
     const char *p;

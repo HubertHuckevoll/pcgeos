@@ -51,6 +51,7 @@ def build(work):
         shutil.copyfile(REPO / APP / name, work / APP / name)
     src = (REPO / APP / 'ensupd.goc').read_bytes()
     (work / APP / 'ensupd.goc').write_bytes(
+        b'#define ENSUPD_TEST_FIXTURES 1\n'
         b'#define ENSUPD_ORIGIN "' + ORIGIN.encode() + b'"\n' + src)
     for name in ['Makefile', 'dependencies.mk']:
         shutil.copyfile(REPO / 'Installed' / APP / name, obj / name)
