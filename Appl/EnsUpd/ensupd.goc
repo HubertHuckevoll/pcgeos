@@ -51,8 +51,8 @@
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
     GI_comp = @ChannelRow, @VersionRow, @ProgressGroup, @Buttons;
-    HINT_CUSTOM_EXTRA_MARGINS = { 4, 4, 4, 0 };
-    HINT_CUSTOM_CHILD_SPACING = 8;
+    HINT_CUSTOM_EXTRA_MARGINS = { 2, 2, 2, 0 };
+    HINT_CUSTOM_CHILD_SPACING = 6;
     HINT_PRIMARY_NO_FILE_MENU;
     ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
     HINT_DISPLAY_NOT_RESIZABLE;
