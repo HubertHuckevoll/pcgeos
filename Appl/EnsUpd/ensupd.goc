@@ -50,7 +50,7 @@
 @start Interface;
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
-    GI_comp = @ChannelMenu, @Table, @ProgressGroup, @Buttons;
+    GI_comp = @ChannelMenu, @VersionRow, @ProgressGroup, @Buttons;
     HINT_CUSTOM_CHILD_SPACING = 6;
     HINT_PRIMARY_NO_FILE_MENU;
     ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
@@ -167,6 +167,22 @@
     GTI_actionMsg = MSG_META_QUIT;
 }
 @visMoniker CancelText = "Cancel";
+
+@object GenInteractionClass VersionRow = {
+    GI_comp = @Leaf, @Table;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+    HINT_CENTER_CHILDREN_VERTICALLY;
+    HINT_CUSTOM_CHILD_SPACING = 8;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+@object GenGlyphClass Leaf = {
+    GI_visMoniker = list {
+        @LeafVGAMoniker, @LeafMonoMoniker, @LeafEGAMoniker,
+        @LeafHGCMoniker, @LeafCGAMoniker
+    };
+}
 @end Interface;
 
 /* A typed moniker keeps the text reference intact for the linker. */

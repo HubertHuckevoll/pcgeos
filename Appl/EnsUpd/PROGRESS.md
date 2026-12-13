@@ -1,8 +1,9 @@
 # Goal
+Place the leaf to the left of the version table. Center it vertically.
 Add eight leaf monikers per appicon.md. Keep the text and leave GEOS stopped.
 
 # Plan
-Source inspection, conversion, integration, and validation are complete.
+Source inspection, conversion, layout, builds and staging are complete.
 
 # Progress
 Added the editable PCX, conversion commands, token.goh, and a movable resource.
@@ -23,7 +24,7 @@ moniker resource is movable. No runtime test was requested.
 CGA loses fine detail. Mono EGA displays the HGC graphic slightly shorter.
 
 # Current state
-Completed. Leave this checkpoint out of the commit.
+Completed. VersionRow holds the leaf and table. Both local and staging builds linked. Leave this checkpoint out of the commit.
 
 # Next steps
-None. After PCX edits, run python3 Tests/icons.py --write and rebuild.
+None. The staged geode has the local test URL. GEOS stayed stopped.
