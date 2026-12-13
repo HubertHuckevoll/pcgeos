@@ -648,6 +648,14 @@ static void _pascal Controls(word ready)
     Enable(@Check, ready);
     Enable(@ChannelMenu, ready);
     Enable(@Install, ready && available);
+
+    if (ready) {
+        if (available) {
+            @call Install::MSG_GEN_TRIGGER_MAKE_DEFAULT_ACTION();
+        } else {
+            @call ExitButton::MSG_GEN_TRIGGER_MAKE_DEFAULT_ACTION();
+        }
+    }
 }
 
 /***********************************************************************
@@ -858,13 +866,13 @@ finish:
     }
 done:
     if (message == MSG_EU_CHECK && error != NullOptr) ShowStatus(error);
-    Controls(TRUE);
     if (silent) {
-        if (available) {
-            silent = FALSE;
-            @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
-        } else {
+        if (!available) {
             @send, forceQueue application::MSG_META_QUIT();
+            return;
         }
+        silent = FALSE;
+        @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
     }
+    Controls(TRUE);
 }
