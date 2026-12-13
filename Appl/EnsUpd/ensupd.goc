@@ -21,7 +21,7 @@
 @class UpdateProcessClass, GenProcessClass;
     @message void MSG_EU_CHECK();
     @message void MSG_EU_CHANNEL();
-    @message void MSG_EU_SELECT();
+    @reserveMessages 1;
     @message void MSG_EU_INSTALL();
     @message void MSG_EU_INITIAL_CHECK();
 @endc;
@@ -37,6 +37,14 @@
     GI_comp = @Main;
 }
 @end AppResource;
+
+/* Draw each heading twice for UI fonts without a bold face. */
+@define Heading(name, title) \
+    @object GenGlyphClass name = { \
+        GI_visMoniker = { \
+            gstring { GSDrawText(0,0), title, GSDrawText(1,0), title, GSEndString() } \
+        }; \
+    }
 
 @start Interface;
 @object GenPrimaryClass Main = {
@@ -67,7 +75,7 @@
 
 /* Keep each heading in the same column as its values. */
 @object GenInteractionClass Table = {
-    GI_comp = @Components, @LocalVersions, @ServerVersions, @Selections;
+    GI_comp = @Components, @LocalVersions, @ServerVersions;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_CUSTOM_CHILD_SPACING = 14;
@@ -82,7 +90,7 @@
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
     HINT_DIVIDE_HEIGHT_EQUALLY;
-    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_CUSTOM_CHILD_SPACING = 8;
     HINT_LEFT_JUSTIFY_CHILDREN;
 }
 @object GenInteractionClass LocalVersions = {
@@ -91,7 +99,7 @@
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
     HINT_DIVIDE_HEIGHT_EQUALLY;
-    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_CUSTOM_CHILD_SPACING = 8;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenInteractionClass ServerVersions = {
@@ -100,44 +108,18 @@
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
     HINT_DIVIDE_HEIGHT_EQUALLY;
-    HINT_CUSTOM_CHILD_SPACING = 4;
+    HINT_CUSTOM_CHILD_SPACING = 8;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
-@object GenInteractionClass Selections = {
-    GI_comp = @UpdateLabel, @GeoGroup, @BoxGroup;
-    HINT_ORIENT_CHILDREN_VERTICALLY;
-    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
-    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
-    HINT_DIVIDE_HEIGHT_EQUALLY;
-    HINT_CUSTOM_CHILD_SPACING = 4;
-    HINT_CENTER_CHILDREN_HORIZONTALLY;
-}
-@object GenGlyphClass Component = { GI_visMoniker = "Component"; }
-@object GenGlyphClass LocalLabel = { GI_visMoniker = "Local"; }
-@object GenGlyphClass ServerLabel = { GI_visMoniker = "Server"; }
-@object GenGlyphClass UpdateLabel = { GI_visMoniker = "Update?"; }
+@Heading(Component, "Component")
+@Heading(LocalLabel, "Local")
+@Heading(ServerLabel, "Server")
 @object GenGlyphClass GeoLabel = { GI_visMoniker = "PC/GEOS"; }
 @object GenGlyphClass BoxLabel = { GI_visMoniker = "Basebox"; }
 @object GenGlyphClass GeoLocal = { GI_visMoniker = "-"; }
 @object GenGlyphClass BoxLocal = { GI_visMoniker = "-"; }
 @object GenGlyphClass GeoServer = { GI_visMoniker = "-"; }
 @object GenGlyphClass BoxServer = { GI_visMoniker = "-"; }
-@object GenBooleanGroupClass GeoGroup = {
-    GI_comp = @GeoCheck;
-    GBGI_destination = process;
-    ATTR_GEN_BOOLEAN_GROUP_STATUS_MSG = MSG_EU_SELECT;
-    HINT_BOOLEAN_GROUP_CHECKBOX_STYLE;
-    GI_states = @default & ~GS_ENABLED;
-}
-@object GenBooleanClass GeoCheck = { GBI_identifier = 1; }
-@object GenBooleanGroupClass BoxGroup = {
-    GI_comp = @BoxCheck;
-    GBGI_destination = process;
-    ATTR_GEN_BOOLEAN_GROUP_STATUS_MSG = MSG_EU_SELECT;
-    HINT_BOOLEAN_GROUP_CHECKBOX_STYLE;
-    GI_states = @default & ~GS_ENABLED;
-}
-@object GenBooleanClass BoxCheck = { GBI_identifier = 2; }
 @object GenValueClass ProgressBar = {
     GI_states = @default & ~GS_USABLE;
     GI_attrs = @default | GA_READ_ONLY;
@@ -304,7 +286,6 @@ static Boolean _pascal SilentLaunch(MemHandle blockH)
         @call BoxLabel::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
         @call BoxLocal::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
         @call BoxServer::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
-        @call BoxGroup::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
     }
     if (InitFileReadStringBuffer("system", "versionTag", geo.local,
                                  sizeof(geo.local), &size)) *geo.local = 0;
@@ -490,6 +471,43 @@ static const char *_pascal ChannelName(void)
     return "release";
 }
 
+static void _pascal ServerTag(optr server, Offer *offerP, word part)
+{
+    DisplayScheme scheme;
+    DisplayClass display;
+    word length, size;
+    byte data[2 * (sizeof(OpDrawText) + TAG_SIZE) + 1];
+    OpDrawText *drawP;
+
+    if (!(available & part)) {
+        Text(server, offerP->tag);
+        return;
+    }
+    @call application::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&scheme);
+    display = scheme.DS_displayType & DT_DISP_CLASS;
+    size = 0;
+    if (display >= DC_COLOR_4) {
+        data[size++] = GR_SET_TEXT_COLOR_INDEX;
+        data[size++] = display >= DC_COLOR_8 ? C_R0_G2_B0 : C_GREEN;
+    }
+    length = strlen(offerP->tag);
+    drawP = (OpDrawText *)(data + size);
+    drawP->ODT_opcode = GR_DRAW_TEXT;
+    drawP->ODT_x1 = drawP->ODT_y1 = 0;
+    drawP->ODT_len = length;
+    size += sizeof(OpDrawText);
+    memcpy(data + size, offerP->tag, length);
+    size += length;
+    if (display < DC_COLOR_4) {
+        memcpy(data + size, data, size);
+        drawP->ODT_x1 = 1;
+        size *= 2;
+    }
+    data[size++] = GSEndString();
+    @call server::MSG_GEN_REPLACE_VIS_MONIKER(VUM_NOW, 0, 0,
+        size, VMDT_GSTRING, VMST_FPTR, (dword)data);
+}
+
 static void _pascal CheckOffer(word part, Offer *offerP, optr server)
 {
     FileHandle fileH;
@@ -524,28 +542,17 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
         Label(server, fileH ? @Invalid : @Failed);
         return;
     }
-    Text(server, offerP->tag);
     if (valid && strcmp(offerP->local, offerP->tag)) available |= part;
+    ServerTag(server, offerP, part);
 }
 
 #pragma code_seg()
-
-static word _pascal Selected(void)
-{
-    word selected;
-
-    selected = @call GeoGroup::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
-    selected |= @call BoxGroup::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
-    return selected & available;
-}
 
 static void _pascal Controls(word ready)
 {
     Enable(@Check, ready);
     Enable(@ChannelMenu, ready);
-    Enable(@GeoGroup, ready && (available & GEOS_PART));
-    Enable(@BoxGroup, ready && (available & BOX_PART));
-    Enable(@Install, ready && Selected());
+    Enable(@Install, ready && available);
 }
 
 /***********************************************************************
@@ -566,15 +573,6 @@ static void _pascal Controls(word ready)
     @send, forceQueue self::MSG_EU_CHECK();
 }
 
-/***********************************************************************
- * MESSAGE: MSG_EU_SELECT
- * DESCRIPTION: Enable installation only for a current selection.
- ***********************************************************************/
-@method UpdateProcessClass, MSG_EU_SELECT
-{
-    ShowError(NullOptr);
-    Enable(@Install, Selected());
-}
 #pragma code_seg("PackageCode")
 #include "package.h"
 #pragma code_seg()
@@ -611,18 +609,18 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
             ShowError(part == GEOS_PART ? @BadGeo : @BadBox);
         }
     }
-    Text(server, offerP->tag);
+    ServerTag(server, offerP, part);
     RemoveDownload(fileH);
     return ok;
 }
 
 /***********************************************************************
  * MESSAGE: MSG_EU_INSTALL
- * DESCRIPTION: Prepare all selections before the first startup change.
+ * DESCRIPTION: Prepare all available updates before the first startup change.
  ***********************************************************************/
 @method UpdateProcessClass, MSG_EU_INSTALL
 {
-    word selected = Selected();
+    word selected = available;
     Boolean prepared = FALSE;
     word i;
     MemHandle bufferH = 0;
@@ -694,8 +692,6 @@ done:
     ShowError(NullOptr);
     available = 0;
     Controls(FALSE);
-    @call GeoGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
-    @call BoxGroup::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(0, 0);
     Label(@GeoServer, @Blank);
     if (hasBox) Label(@BoxServer, @Blank);
     if (!Supported(hasBox, platform)) {
