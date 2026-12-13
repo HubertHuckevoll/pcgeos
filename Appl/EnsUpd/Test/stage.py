@@ -1,5 +1,6 @@
 """Build the disposable Linux x86-64 Ensemble Update test installation."""
 from pathlib import Path
+import argparse
 import hashlib
 import os
 import shutil
@@ -140,8 +141,36 @@ def fixture(source, kind, number, ca):
     print(name, flush=True)
 
 
+def rebuild():
+    dest = ROOT / 'ENSEMBLE/WORLD/ENSUPD.GEO'
+    if not dest.is_file() or dest.is_symlink() or ORIGIN.encode() not in dest.read_bytes():
+        raise SystemExit(f'Expected an existing staging geode at {dest}.')
+    with tempfile.TemporaryDirectory(prefix='EnsUpd', dir=HOME / 'pcgeos-tools/temp') as tmp:
+        exe = build(Path(tmp) / 'Build')
+        # Replace the geode only after the staging build and copy succeed.
+        with tempfile.TemporaryDirectory(prefix='EnsUpd', dir=dest.parent) as folder:
+            copy = Path(folder) / dest.name
+            shutil.copyfile(exe, copy)
+            shutil.copymode(dest, copy)
+            for fd in Path('/proc').glob('[0-9]*/fd/*'):
+                try:
+                    if fd.samefile(dest):
+                        raise SystemExit('Close Ensemble Update and run --rebuild again.')
+                except (FileNotFoundError, PermissionError):
+                    continue
+            copy.replace(dest)
+    print('Updated:', dest)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rebuild', action='store_true',
+                        help='Replace only the updater in an existing test installation.')
+    args = parser.parse_args()
     os.umask(0o077)
+    (HOME / 'pcgeos-tools/temp').mkdir(exist_ok=True)
+    if args.rebuild:
+        return rebuild()
     if ROOT.exists() or KEYS.exists():
         raise SystemExit('Move the existing EnsUpdTest installation and keys before creating a new one.')
     with tempfile.TemporaryDirectory(prefix='EnsUpd', dir=HOME / 'pcgeos-tools/temp') as tmp:

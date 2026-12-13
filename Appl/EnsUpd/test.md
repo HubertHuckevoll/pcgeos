@@ -2,15 +2,42 @@
 
 ## Local staging on Linux x86-64
 
-Use the PC/GEOS build environment with a complete NC build, the sibling pcgeos-packaging and pcgeos-tools directories, OpenSSL, Python 3 and a systemd user session. From the repository root, run the setup once.
+Use this procedure to create an independent test installation on each machine. It includes a local HTTPS server and all three channels. The manual procedure below is only for a separate HTTPS origin.
+
+### Prepare the host
+
+Use the following checkouts. The revisions identify the companion repositories used for this test.
+
+- [pcgeos](https://github.com/HubertHuckevoll/pcgeos) in ~/pcgeos. Use the revision that contains this document and the matching Test directory.
+- [pcgeos-packaging](https://github.com/HubertHuckevoll/pcgeos-packaging) in ~/pcgeos-packaging, revision 84b3d82. Keep pack-ensemble.sh, pack-ensemble.conf and templ together. The script locates this repository next to pcgeos.
+- [pcgeos-tools](https://github.com/HubertHuckevoll/pcgeos-tools) in ~/pcgeos-tools, revision e9ac592. The script uses this exact path for aihelp.py and creates the temp directory there.
+
+Follow the [PC/GEOS build instructions](../../README.md#how-to-build) and complete an NC build. Use the same shell with WATCOM, ROOT_DIR, LOCAL_ROOT and PATH set for the build. Both EC and NC builds of EnsUpd must work. The test installation uses the NC geode.
+
+Install Bash, Git, Python 3 with SSL support at /usr/bin/python3, OpenSSL, curl, zip, unzip, find, awk and sed. Use a systemd user session with systemd-run and systemctl. Keep TCP port 8443 free on 127.0.0.1. Use a file system that permits execution of the Basebox binary under your home directory.
+
+Check the environment before setup.
+
+```sh
+cd ~/pcgeos
+command -v pmake wcc goc glue python3 openssl curl zip unzip find awk sed systemd-run systemctl
+systemctl --user show-environment >/dev/null
+~/pcgeos-tools/aihelp.py build Appl/EnsUpd
+```
+
+### Create the installation
+
+From the repository root, run the setup once.
 
 ```sh
 python3 Appl/EnsUpd/Test/stage.py
 ```
 
-The script verifies the release ZIPs against the published SHA-256 digests. It uses matching files from ~/Downloads or downloads the releases. It creates a separate build of Ensemble Update, nine packages and a disposable installation in ~/EnsUpdTest. It does not start PC/GEOS.
+The script verifies the release ZIPs against the SHA-256 digests in stage.py. It uses matching files from ~/Downloads or downloads the three assets in section 1 from GitHub. It creates a separate build of Ensemble Update, nine packages and a disposable English installation in ~/EnsUpdTest. It does not start PC/GEOS.
 
 The local test is an exception to the unchanged binary procedure below. Basebox 2.2-beta1 uses its own certificate bundle. Only the Linux x86-64 copies in the local fixtures receive a test bundle in place of the public roots. They trust only the generated test CA. The host trust store stays unchanged. Do not distribute these fixtures. The CA private key is deleted after signing. The server key is in ~/.local/share/EnsUpdTest, outside the mounted directory. The certificate is valid for one year.
+
+### Start and test
 
 Start the disposable installation with this command on each full launch.
 
@@ -18,7 +45,12 @@ Start the disposable installation with this command on each full launch.
 ~/EnsUpdTest/start.sh
 ```
 
-The script checks the loopback HTTPS service and starts it if necessary. It clears the Basebox override and calls the outer launcher. Initial setup consumes UPDATE.TXT. Open Ensemble Update in WORLD. Select Channel > Beta. Verify that both server tags are green and use Download & Install. Exit Ensemble completely and run the same command again. Confirm GEOS2 and BBX2 in the Installed column. Select Release to test a downgrade. See section 3 for the full sequence.
+The script checks https://localhost:8443 and starts the ensupd-staging user service if necessary. It clears the Basebox override and calls the outer launcher. Initial setup consumes UPDATE.TXT. Open Ensemble Update in WORLD.
+
+- Release is the initial state. Confirm GEOS1 and BBX1 in the Installed column.
+- Select Channel > Beta. Verify that both available tags are green and use Download & Install. Exit Ensemble completely and run the same start command again. Confirm GEOS2 and BBX2.
+- To reproduce the installation with all three versions present, repeat the update and full restart with Latest. Confirm 6.0-beta1 and beta-2.2. The PC/GEOS directory is FREEGEOS/GEOS3. The Basebox directory is BASEBOX/beta-2.2.
+- Select Release to check the downgrade offer. Leave Download & Install untouched to keep the Latest versions active. See section 3 for the other tests.
 
 Use these commands to operate the service separately.
 
@@ -28,7 +60,23 @@ tail -f ~/EnsUpdTest/Server/requests.log
 ~/EnsUpdTest/start.sh --stop
 ```
 
-For a fresh baseline, exit Ensemble, stop the test service and move both ~/EnsUpdTest and ~/.local/share/EnsUpdTest aside before running the setup again. The script refuses to overwrite either directory.
+### Rebuild only Ensemble Update
+
+Close Ensemble Update after any active operation finishes. Leave it closed until the command completes. Basebox and the test server can stay running. Run this command from ~/pcgeos.
+
+```sh
+python3 Appl/EnsUpd/Test/stage.py --rebuild
+```
+
+The command builds both variants with https://localhost:8443 and replaces only ~/EnsUpdTest/ENSEMBLE/WORLD/ENSUPD.GEO. It preserves the packages, certificates, installed versions, settings and server scripts. Open Ensemble Update again in WORLD. The normal build uses the production service. Do not copy that geode into the test installation.
+
+### Troubleshooting and reset
+
+- If setup fails during the build, repeat the environment checks. Check that Installed/Appl/EnsUpd contains Makefile and dependencies.mk and that ~/pcgeos-tools/aihelp.py is executable.
+- If the service fails, check `systemctl --user status ensupd-staging.service`, ~/EnsUpdTest/Server/requests.log and `ss -ltnp 'sport = :8443'`. Resolve any port conflict before you retry with --server-only.
+- If HTTPS fails, check the system clock and run `openssl verify -CAfile ~/EnsUpdTest/Server/ca.pem -verify_hostname localhost ~/EnsUpdTest/Server/localhost.pem`. Keep the server certificate, key and Basebox fixtures from the same setup. If they differ or the certificate expired, create a fresh installation.
+- If --rebuild reports an open geode, close Ensemble Update. If the file stays open, exit the disposable Ensemble session and retry.
+- For a fresh baseline or after an incomplete setup, exit Ensemble and stop the test service with ~/EnsUpdTest/start.sh --stop if the script exists. Move both ~/EnsUpdTest and ~/.local/share/EnsUpdTest to unused backup names if present. Run the initial setup again. It refuses to overwrite either directory.
 
 ## Manual setup for a separately trusted HTTPS origin
 
