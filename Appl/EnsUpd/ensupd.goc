@@ -28,6 +28,9 @@
 @classdecl UpdateProcessClass, neverSaved;
 
 @class UpdateApplicationClass, GenApplicationClass;
+    @message void MSG_EU_START();
+    @message void MSG_EU_CANCEL();
+    @message void MSG_EU_DOWNLOAD_MODE(MemHandle tokenH);
 @endc;
 @classdecl UpdateApplicationClass;
 
@@ -49,7 +52,7 @@
 @start Interface;
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
-    GI_comp = @ChannelMenu, @Table, @ProgressBar, @Status, @Buttons;
+    GI_comp = @ChannelMenu, @Table, @ProgressGroup, @Buttons;
     HINT_CUSTOM_CHILD_SPACING = 6;
     HINT_PRIMARY_NO_FILE_MENU;
     HINT_SIZE_WINDOW_AS_DESIRED;
@@ -69,9 +72,9 @@
     ATTR_GEN_ITEM_GROUP_STATUS_MSG = MSG_EU_CHANNEL;
     GIGI_selection = 0;
 }
-@object GenItemClass Release = { GI_visMoniker = 'r', "release"; GII_identifier = 0; }
-@object GenItemClass Beta = { GI_visMoniker = 'b', "beta"; GII_identifier = 1; }
-@object GenItemClass Latest = { GI_visMoniker = 'l', "latest"; GII_identifier = 2; }
+@object GenItemClass Release = { GI_visMoniker = 'R', "Release"; GII_identifier = 0; }
+@object GenItemClass Beta = { GI_visMoniker = 'B', "Beta"; GII_identifier = 1; }
+@object GenItemClass Latest = { GI_visMoniker = 'L', "Latest"; GII_identifier = 2; }
 
 /* Keep each heading in the same column as its values. */
 @object GenInteractionClass Table = {
@@ -111,9 +114,9 @@
     HINT_CUSTOM_CHILD_SPACING = 8;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
-@Heading(Component, "Component")
-@Heading(LocalLabel, "Local")
-@Heading(ServerLabel, "Server")
+@object GenGlyphClass Component = { GI_visMoniker = " "; }
+@Heading(LocalLabel, "Installed")
+@Heading(ServerLabel, "Available")
 @object GenGlyphClass GeoLabel = { GI_visMoniker = "PC/GEOS"; }
 @object GenGlyphClass BoxLabel = { GI_visMoniker = "Basebox"; }
 @object GenGlyphClass GeoLocal = { GI_visMoniker = "-"; }
@@ -133,8 +136,14 @@
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_FIXED_SIZE = {0, SST_PIXELS | 8};
 }
-@object GenGlyphClass Status = {
+@object GenGlyphClass Status = {}
+@object GenInteractionClass ProgressGroup = {
     GI_states = @default & ~GS_USABLE;
+    GI_comp = @Status, @ProgressBar;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_DONT_FULL_JUSTIFY_CHILDREN;
+    HINT_CUSTOM_CHILD_SPACING = 2;
 }
 @object GenInteractionClass Buttons = {
     GI_comp = @Check, @Install, @ExitButton;
@@ -145,17 +154,19 @@
     GTI_destination = process;
     GTI_actionMsg = MSG_EU_CHECK;
 }
+@visMoniker InstallText = "Download & Install";
 @object GenTriggerClass Install = {
-    GI_visMoniker = "Download & Install";
+    GI_visMoniker = @InstallText;
     GI_states = @default & ~GS_ENABLED;
-    GTI_destination = process;
-    GTI_actionMsg = MSG_EU_INSTALL;
+    GTI_destination = @UpdateApp;
+    GTI_actionMsg = MSG_EU_START;
 }
 @object GenTriggerClass ExitButton = {
     GI_visMoniker = "Exit";
     GTI_destination = @UpdateApp;
     GTI_actionMsg = MSG_META_QUIT;
 }
+@visMoniker CancelText = "Cancel";
 @end Interface;
 
 @start Strings, data;
@@ -168,8 +179,8 @@
 @chunk char NeedLaunch[] = "This installation cannot prepare updates.";
 @chunk char Pending[] = "Finish the previous update first. Exit and reopen Ensemble.";
 @chunk char Restart[] = "Exit Ensemble and reopen it to finish the update.";
-@chunk char Getting[] = "Downloading...";
-@chunk char Preparing[] = "Preparing...";
+@chunk char Getting[] = "Downloading PC/GEOS...";
+@chunk char Preparing[] = "Preparing PC/GEOS...";
 @chunk char DownloadGeo[] = "Could not download PC/GEOS.";
 @chunk char DownloadBox[] = "Could not download Basebox.";
 @chunk char CannotStart[] = "Could not start the download.";
@@ -177,6 +188,9 @@
 @chunk char BadBox[] = "Basebox package or destination is invalid.";
 @chunk char DiskError[] = "Cannot save startup files. Restart for recovery.";
 @chunk char Blank[] = "-";
+@chunk char GettingBox[] = "Downloading Basebox...";
+@chunk char PreparingBox[] = "Preparing Basebox...";
+@chunk char CleanupError[] = "Cannot delete a temporary download.";
 @end Strings;
 
 static Offer geo, box;
@@ -197,13 +211,13 @@ static void _pascal Label(optr obj, optr label)
     MemUnlock(OptrToHandle(label));
 }
 
-static void _pascal ShowError(optr error)
+static void _pascal ShowStatus(optr label)
 {
-    if (error == NullOptr) {
-        @call Status::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+    if (label == NullOptr) {
+        @call ProgressGroup::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
     } else {
-        Label(@Status, error);
-        @call Status::MSG_GEN_SET_USABLE(VUM_NOW);
+        Label(@Status, label);
+        @call ProgressGroup::MSG_GEN_SET_USABLE(VUM_NOW);
     }
 }
 
@@ -310,6 +324,58 @@ static Boolean _pascal SilentLaunch(MemHandle blockH)
 static char requestURL[URL_SIZE];
 static PathName tempName, rootPath;
 static GeodeHandle httpH;
+static volatile MemHandle downloadTokenH;
+static volatile Boolean installing, cancelled;
+
+/***********************************************************************
+ * MESSAGE: MSG_EU_START, MSG_EU_CANCEL
+ * DESCRIPTION: Handle Cancel on the UI thread while the process thread
+ *              is inside the HTTP driver. Only the process removes files.
+ ***********************************************************************/
+@method UpdateApplicationClass, MSG_EU_START, MSG_EU_CANCEL
+{
+    void *abortP;
+
+    if (message == MSG_EU_START) {
+        if (installing) return;
+        installing = TRUE;
+        cancelled = FALSE;
+        Enable(@ExitButton, FALSE);
+        Enable(@Install, FALSE);
+        @send process::MSG_EU_INSTALL();
+    } else if (downloadTokenH && !cancelled) {
+        cancelled = TRUE;
+        Enable(@Install, FALSE);
+        abortP = ProcGetLibraryEntry(httpH, URL_ENTRY_ABORT);
+        if (abortP) {
+            ((pcfm_URLDrvAbort *)ProcCallFixedOrMovable_pascal)(
+                (dword)downloadTokenH << 16,
+                URL_ABORT_STATE_IGNORE_USER_INTERRUPT_MESSAGE, abortP);
+        }
+    }
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_EU_DOWNLOAD_MODE
+ * DESCRIPTION: Finish any UI abort call before extraction or driver unload.
+ ***********************************************************************/
+@method UpdateApplicationClass, MSG_EU_DOWNLOAD_MODE
+{
+    downloadTokenH = tokenH;
+    @call Install::MSG_GEN_TRIGGER_SET_ACTION_MSG(tokenH ? MSG_EU_CANCEL : MSG_EU_START);
+    @call Install::MSG_GEN_USE_VIS_MONIKER(tokenH ? OptrToChunk(@CancelText) :
+        OptrToChunk(@InstallText), VUM_NOW);
+    Enable(@Install, tokenH);
+}
+
+/***********************************************************************
+ * MESSAGE: MSG_META_QUIT
+ * DESCRIPTION: Keep the window open until the operation has finished.
+ ***********************************************************************/
+@method UpdateApplicationClass, MSG_META_QUIT
+{
+    if (!installing) @callsuper();
+}
 
 /* Divide 96 points equally among the selected downloads and extractions.
  * Reserve the last four points for startup files and marker publication. */
@@ -386,7 +452,7 @@ static Boolean _pascal LoadHTTP(void)
  * DESCRIPTION: Check each destination before passing it to the URL driver.
  *              The caller deletes the temporary file on every exit.
  ***********************************************************************/
-static FileHandle _pascal Download(const char *urlP, Boolean package)
+static FileHandle _pascal Download(const char *urlP, Boolean package, char *nameP)
 {
     static proc_URLDrvCallback *callback = DownloadProgress;
     word i, result;
@@ -397,13 +463,13 @@ static FileHandle _pascal Download(const char *urlP, Boolean package)
     char *nextP;
     void *entryP;
 
-    *tempName = 0;
+    *nameP = 0;
     if (!httpH || !Https(urlP)) return 0;
     if (urlP != requestURL) strcpy(requestURL, urlP);
-    strcpy(tempName, rootPath);
-    fileH = FileCreateTempFile(tempName, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
+    strcpy(nameP, rootPath);
+    fileH = FileCreateTempFile(nameP, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
     if (!fileH) {
-        *tempName = 0;
+        *nameP = 0;
         return 0;
     }
     if (FileClose(fileH, FALSE)) return 0;
@@ -416,15 +482,15 @@ static FileHandle _pascal Download(const char *urlP, Boolean package)
         reqP = MemLock(reqH);
         memset(&reqP->URB_reqFlags, 0, sizeof(*reqP) - sizeof(LMemBlockHeader));
         urlChunk = LMemAlloc(reqH, strlen(requestURL) + 1);
-        fileChunk = LMemAlloc(reqH, strlen(tempName) + 1);
+        fileChunk = LMemAlloc(reqH, strlen(nameP) + 1);
         if (!urlChunk || !fileChunk) {
             MemFree(reqH);
             break;
         }
         strcpy(LMemDerefHandles(reqH, urlChunk), requestURL);
-        strcpy(LMemDerefHandles(reqH, fileChunk), tempName);
+        strcpy(LMemDerefHandles(reqH, fileChunk), nameP);
         reqP = MemDeref(reqH);
-        reqP->URB_token = (dword)reqH << 16;
+        reqP->URB_token = (dword)(package ? downloadTokenH : reqH) << 16;
         reqP->URB_reqFlags = URB_RQ_ALWAYS;
         if (package) {
             /* A redirect can have its own response body. */
@@ -436,6 +502,10 @@ static FileHandle _pascal Download(const char *urlP, Boolean package)
         reqP->URB_file = fileChunk;
         reqP->URB_laterDate = URL_TIME_UNKNOWN;
         MemUnlock(reqH);
+        if (package && cancelled) {
+            MemFree(reqH);
+            break;
+        }
         result = ((pcfm_URLDrvMain *)ProcCallFixedOrMovable_pascal)(reqH, 0, entryP);
         reqP = MemLock(reqH);
         if (reqP->URB_message && !OptrToChunk(reqP->URB_message)) {
@@ -451,17 +521,21 @@ static FileHandle _pascal Download(const char *urlP, Boolean package)
             else result = URL_RET_ABORTED;
         }
         MemFree(reqH);
-        if (result == URL_RET_FILE) return FileOpen(tempName, FILE_ACCESS_R | FILE_DENY_W);
+        if (package && cancelled) break;
+        if (result == URL_RET_FILE) return FileOpen(nameP, FILE_ACCESS_R | FILE_DENY_W);
         if (result != URL_RET_URL_REDIR) break;
     }
     return 0;
 }
 
-static void _pascal RemoveDownload(FileHandle fileH)
+static Boolean _pascal RemoveDownload(FileHandle fileH, char *nameP)
 {
+    word error = 0;
+
     if (fileH) FileClose(fileH, FALSE);
-    if (*tempName) FileDelete(tempName);
-    *tempName = 0;
+    if (*nameP) error = FileDelete(nameP);
+    *nameP = 0;
+    return !error || error == ERROR_FILE_NOT_FOUND;
 }
 
 static const char *_pascal ChannelName(void)
@@ -522,7 +596,7 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
         Label(server, @Invalid);
         return;
     }
-    fileH = Download(requestURL, FALSE);
+    fileH = Download(requestURL, FALSE, tempName);
     if (fileH) {
         size = FileSize(fileH);
         if (size && size < 4096) {
@@ -537,7 +611,7 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
             }
         }
     }
-    RemoveDownload(fileH);
+    RemoveDownload(fileH, tempName);
     if (!*offerP->tag) {
         Label(server, fileH ? @Invalid : @Failed);
         return;
@@ -577,40 +651,43 @@ static void _pascal Controls(word ready)
 #include "package.h"
 #pragma code_seg()
 
-static Boolean _pascal Prepare(word part, Offer *offerP)
+static FileHandle _pascal DownloadPackage(word part, Offer *offerP, char *nameP)
 {
     FileHandle fileH;
+
+    ShowStatus(part == GEOS_PART ? @Getting : @GettingBox);
+    fileH = Download(offerP->url, TRUE, nameP);
+    if (fileH) {
+        phaseStart += phaseWidth;
+        SetProgress(phaseStart);
+    } else if (!cancelled) {
+        ShowStatus(part == GEOS_PART ? @DownloadGeo : @DownloadBox);
+    }
+    return fileH;
+}
+
+static Boolean _pascal Prepare(word part, Offer *offerP, FileHandle fileH)
+{
     MemHandle zipH = 0;
     const char *stageP;
-    optr server = part == GEOS_PART ? @GeoServer : @BoxServer;
     Boolean ok = FALSE;
 
     stageP = part == GEOS_PART ? "FREEGEOS\\" STAGE : "BASEBOX\\" STAGE;
-    Label(server, @Getting);
-    fileH = Download(offerP->url, TRUE);
-    if (!fileH) {
-        ShowError(part == GEOS_PART ? @DownloadGeo : @DownloadBox);
-    } else {
+    ShowStatus(part == GEOS_PART ? @Preparing : @PreparingBox);
+    if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
+        !UnzInitUnzDesc(fileH, &zipH) && zipH) {
+        if (!FileCreateDir(stageP)) {
+            ok = ExtractTree(zipH, part, offerP);
+            if (!Missing(stageP) && !RemoveStage(stageP, 0)) ok = FALSE;
+        }
+        UnzDestroyUnzDesc(zipH);
+    }
+    if (ok) {
         phaseStart += phaseWidth;
         SetProgress(phaseStart);
-        Label(server, @Preparing);
-        if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
-            !UnzInitUnzDesc(fileH, &zipH) && zipH) {
-            if (!FileCreateDir(stageP)) {
-                ok = ExtractTree(zipH, part, offerP);
-                if (!Missing(stageP) && !RemoveStage(stageP, 0)) ok = FALSE;
-            }
-            UnzDestroyUnzDesc(zipH);
-        }
-        if (ok) {
-            phaseStart += phaseWidth;
-            SetProgress(phaseStart);
-        } else {
-            ShowError(part == GEOS_PART ? @BadGeo : @BadBox);
-        }
+    } else {
+        ShowStatus(part == GEOS_PART ? @BadGeo : @BadBox);
     }
-    ServerTag(server, offerP, part);
-    RemoveDownload(fileH);
     return ok;
 }
 
@@ -624,43 +701,70 @@ static Boolean _pascal Prepare(word part, Offer *offerP)
     Boolean prepared = FALSE;
     word i;
     MemHandle bufferH = 0;
+    FileHandle geoH = 0, boxH = 0;
+    char *boxNameP = (void*)0;
+    Boolean cleaned = TRUE, downloaded = TRUE;
 
-    if (!selected) return;
-    ShowError(NullOptr);
+    if (!selected) goto finish;
+    ShowStatus(NullOptr);
     Controls(FALSE);
     scripts = backups = 0;
     FilePushDir();
     if (!EnterRoot()) {
-        ShowError(@NeedLaunch);
+        ShowStatus(@NeedLaunch);
         available = 0;
         goto done;
     }
     if (PendingUpdate()) {
-        ShowError(@Pending);
+        ShowStatus(@Pending);
         available = 0;
         goto done;
     }
-    bufferH = MemAlloc(CHUNK * 2, HF_DYNAMIC, HAF_ZERO_INIT);
+    bufferH = MemAlloc(CHUNK * 2 + sizeof(PathName), HF_DYNAMIC, HAF_ZERO_INIT);
     if (!bufferH || !LoadHTTP()) {
-        ShowError(@CannotStart);
+        ShowStatus(@CannotStart);
         goto done;
     }
     ioP = MemLock(bufferH);
+    boxNameP = ioP + CHUNK * 2;
     phaseWidth = selected == (GEOS_PART | BOX_PART) ? 24 : 48;
     phaseStart = lastValue = 0;
     @call ProgressBar::MSG_GEN_VALUE_SET_INTEGER_VALUE(0, FALSE);
     @call ProgressBar::MSG_GEN_SET_USABLE(VUM_NOW);
-    if ((selected & GEOS_PART) && !Prepare(GEOS_PART, &geo)) goto done;
-    if ((selected & BOX_PART) && !Prepare(BOX_PART, &box)) goto done;
+
+    /* Download all ZIPs before creating any version directory. The buffer
+     * handle gives both requests a unique token until cleanup. */
+    @call UpdateApp::MSG_EU_DOWNLOAD_MODE(bufferH);
+    if (selected & GEOS_PART) {
+        geoH = DownloadPackage(GEOS_PART, &geo, tempName);
+        downloaded = geoH != 0;
+    }
+    if (downloaded && !cancelled && (selected & BOX_PART)) {
+        boxH = DownloadPackage(BOX_PART, &box, boxNameP);
+        downloaded = boxH != 0;
+    }
+    @call UpdateApp::MSG_EU_DOWNLOAD_MODE(NullHandle);
+    if (cancelled || !downloaded) goto done;
+
+    if (geoH) {
+        if (!Prepare(GEOS_PART, &geo, geoH)) goto done;
+        cleaned = RemoveDownload(geoH, tempName);
+        geoH = 0;
+    }
+    if (boxH && !Prepare(BOX_PART, &box, boxH)) goto done;
     if (CommitUpdate(selected)) {
         SetProgress(100);
         prepared = TRUE;
         available = 0;
     } else {
-        ShowError(@DiskError);
+        ShowStatus(@DiskError);
         if (PendingUpdate()) available = 0;
     }
 done:
+    if (boxNameP) {
+        if (geoH || *tempName) cleaned = RemoveDownload(geoH, tempName);
+        if (!RemoveDownload(boxH, boxNameP)) cleaned = FALSE;
+    }
     for (i = 0; i < 3; i++) {
         if (scripts & (1 << i)) FileDelete(files[i].stageP);
         if (backups & (1 << i)) FileDelete(files[i].backupP);
@@ -670,12 +774,17 @@ done:
     if (bufferH) MemFree(bufferH);
     ioP = (void*)0;
     FilePopDir();
+    if (prepared || cancelled) ShowStatus(cleaned ? NullOptr : @CleanupError);
+    @call ProgressBar::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_UI_QUEUE);
+    @send Main::MSG_GEN_RESET_TO_INITIAL_SIZE(VUM_DELAYED_VIA_UI_QUEUE);
     if (prepared) {
         UserStandardDialogOptr(0, 0, 0, 0, @Restart,
             (CDT_NOTIFICATION << CDBF_DIALOG_TYPE_OFFSET) |
             (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
     }
-    @call ProgressBar::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+finish:
+    installing = FALSE;
+    Enable(@ExitButton, TRUE);
     Controls(TRUE);
 }
 
@@ -689,7 +798,7 @@ done:
     optr error = NullOptr;
     Boolean canInstall, pending;
 
-    ShowError(NullOptr);
+    ShowStatus(NullOptr);
     available = 0;
     Controls(FALSE);
     Label(@GeoServer, @Blank);
@@ -727,7 +836,7 @@ done:
         error = @NoPlatform;
     }
 done:
-    if (message == MSG_EU_CHECK && error != NullOptr) ShowError(error);
+    if (message == MSG_EU_CHECK && error != NullOptr) ShowStatus(error);
     Controls(TRUE);
     if (silent) {
         if (available) {
