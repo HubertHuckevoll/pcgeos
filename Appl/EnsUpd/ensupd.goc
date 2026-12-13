@@ -41,14 +41,6 @@
 }
 @end AppResource;
 
-/* Draw each heading twice for UI fonts without a bold face. */
-@define Heading(name, title) \
-    @object GenGlyphClass name = { \
-        GI_visMoniker = { \
-            gstring { GSDrawText(0,0), title, GSDrawText(1,0), title, GSEndString() } \
-        }; \
-    }
-
 @start Interface;
 @object GenPrimaryClass Main = {
     GI_states = @default & ~GS_USABLE;
@@ -115,8 +107,8 @@
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenGlyphClass Component = { GI_visMoniker = " "; }
-@Heading(LocalLabel, "Installed")
-@Heading(ServerLabel, "Available")
+@object GenGlyphClass LocalLabel = {}
+@object GenGlyphClass ServerLabel = {}
 @object GenGlyphClass GeoLabel = { GI_visMoniker = "PC/GEOS"; }
 @object GenGlyphClass BoxLabel = { GI_visMoniker = "Basebox"; }
 @object GenGlyphClass GeoLocal = { GI_visMoniker = "-"; }
@@ -169,6 +161,14 @@
 @visMoniker CancelText = "Cancel";
 @end Interface;
 
+/* A typed moniker keeps the text reference intact for the linker. */
+typedef struct {
+    VisMonikerWithGString header;
+    OpSetTextStyle style;
+    OpDrawTextOptr draw;
+    GStringElement end;
+} HeadingMoniker;
+
 @start Strings, data;
 @chunk char Unknown[] = "Unknown";
 @chunk char Untagged[] = "Build without Release-Tag";
@@ -191,6 +191,20 @@
 @chunk char GettingBox[] = "Downloading Basebox...";
 @chunk char PreparingBox[] = "Preparing Basebox...";
 @chunk char CleanupError[] = "Cannot delete a temporary download.";
+@chunk char InstalledText[] = "Installed";
+@chunk char AvailableText[] = "Available";
+@chunk HeadingMoniker InstalledHeading = {
+    {{VMT_GSTRING, 0}, 0},
+    {GR_SET_TEXT_STYLE, TS_UNDERLINE, 0},
+    {GR_DRAW_TEXT_OPTR, 0, 0, @InstalledText},
+    GR_END_GSTRING
+};
+@chunk HeadingMoniker AvailableHeading = {
+    {{VMT_GSTRING, 0}, 0},
+    {GR_SET_TEXT_STYLE, TS_UNDERLINE, 0},
+    {GR_DRAW_TEXT_OPTR, 0, 0, @AvailableText},
+    GR_END_GSTRING
+};
 @end Strings;
 
 static Offer geo, box;
@@ -315,6 +329,8 @@ static Boolean _pascal ManualLaunch(MemHandle blockH)
                                  sizeof(platform), &size)) *platform = 0;
     if (InitFileReadInteger("ensupd", "channel", &channel) || channel > 2) channel = 0;
     @call Channel::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(channel, FALSE);
+    @call LocalLabel::MSG_GEN_REPLACE_VIS_MONIKER_OPTR(@InstalledHeading, VUM_NOW);
+    @call ServerLabel::MSG_GEN_REPLACE_VIS_MONIKER_OPTR(@AvailableHeading, VUM_NOW);
     ShowLocal(@GeoLocal, &geo, GEOS_PART);
     if (hasBox) ShowLocal(@BoxLocal, &box, BOX_PART);
     if (!silent) @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
