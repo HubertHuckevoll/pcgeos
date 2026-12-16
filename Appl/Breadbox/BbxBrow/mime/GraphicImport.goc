@@ -803,13 +803,7 @@ void ImportThreadAbortAll(void)
 extern TCHAR lastMimeName[FILE_LONGNAME_BUFFER_SIZE];
 void LoadNewMimeDriver(TCHAR *driver);
 
-/* Preserve the original swapping boundary and compiler string defaults. */
-#ifdef __BORLANDC__
-#pragma codeseg LoadURL_TEXT
-#endif
-#ifdef __WATCOMC__
-#pragma code_seg("LoadURL_TEXT")
-#endif
+/* Keep driver calls in ImportG_TEXT so decoding does not lock URL code. */
 
 VMBlockHandle ImportGraphicByNative(TCHAR *mtype, TCHAR *file, TCHAR *driver,
   VMFileHandle vmf, ImageAdditionalData *iad, dword *usedMem, MimeStatus *mimeStatus, ImportProgressData *importProgressDataP)

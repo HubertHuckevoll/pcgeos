@@ -70,7 +70,7 @@ XCCOMFLAGS += $(.TARGET:T:R:MHTMLView:S|HTMLView|-nt=HTMLVIEW_TEXT|) \
              $(.TARGET:T:R:MURLTextImages:S|URLTextImages|-nt=URLText_TEXT|) \
              $(.TARGET:T:R:MURLTextImageProgress:S|URLTextImageProgress|-nt=URLTextProgress_TEXT|) \
              $(.TARGET:T:R:MURLTextLinks:S|URLTextLinks|-nt=URLText_TEXT|) \
-             $(.TARGET:T:R:MURLTextPrint:S|URLTextPrint|-nt=URLText_TEXT|) \
+             $(.TARGET:T:R:MURLTextPrint:S|URLTextPrint|-nt=URLTEXT2_TEXT|) \
              $(.TARGET:T:R:MURLTextScript:S|URLTextScript|-nt=URLText_TEXT|) \
              $(.TARGET:T:R:MURLTextClipboard:S|URLTextClipboard|-nt=URLTEXT2_TEXT|) \
              $(.TARGET:T:R:MURLFrameFetch:S|URLFrameFetch|-nt=FRFETCH_TEXT|) \

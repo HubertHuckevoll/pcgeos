@@ -116,3 +116,48 @@ This task's scratch folder was removed. The pre-existing temp/AsmAudit remains.
 ## Next steps
 
 No further work is required for this merge. The commit has not been pushed.
+
+
+## Resource placement follow-up
+
+Goal: Move native image-import wrappers into ImportG_TEXT and printing into
+URLTEXT2_TEXT. Keep all existing resource IDs, attributes and interfaces.
+The user approved only these two changes. Keep PC/GEOS stopped.
+
+Plan:
+- Done: Change the two source placements and the print compiler default.
+- Done: Build EC and NC; verify resource IDs, flags and symbol placement.
+- Done: Correct the memory wiki and remove task scratch files.
+
+Progress: Removed the late LoadURL_TEXT override in GraphicImport.goc. Its
+wrappers now stay in the file's existing ImportG_TEXT group. Print methods and
+DrawText use URLTEXT2_TEXT, with the matching Watcom -nt setting in local.mk.
+No function bodies, public interfaces, dependencies or GP declarations changed.
+
+Decisions: Reuse the two existing destination resources. No new handle or
+resource is needed. No new logic test is needed for placement-only changes.
+PROGRESS.md is tracked by the user's commit 4a49aa45d; its follow-up updates
+must not be committed without a new request.
+
+Validation:
+- aihelp.py EC and NC builds pass. No compiler warnings from these edits.
+- Existing empty-segment notes remain for BOOKCLAS_TEXT, BOOKMARK_TEXT and
+  LOCALPAG_TEXT. EC still warns about large URLFrame_TEXT, URLText_TEXT,
+  NAVCACHE_TEXT and FAVORITE_TEXT; EC/NC warn about fixed size. These describe
+  existing groups outside this change and are left unchanged in scope.
+- Both geodes retain all 85 resource IDs and attributes, with no added resources.
+- Symbol output confirms that both import wrappers use ImportG_TEXT, and both
+  print handlers and DrawText use URLTEXT2_TEXT.
+- NC sizes: LoadURL_TEXT 5319 -> 5070; ImportG_TEXT 2478 -> 2726;
+  URLText_TEXT 8609 -> 7842; URLTEXT2_TEXT 1853 -> 2620 bytes.
+- EC sizes: LoadURL_TEXT 8707 -> 8293; ImportG_TEXT 3836 -> 4249;
+  URLText_TEXT 12955 -> 11910; URLTEXT2_TEXT 3056 -> 4101 bytes.
+- Intentional diff, whitespace and original LF line endings checked.
+- swat.rc contains send bbxbrow and ends with c.
+- PC/GEOS stayed stopped. No runtime memory-performance result is claimed.
+
+Open issues: None for the requested placement changes. Existing build
+resource diagnostics remain as listed above.
+Current state: Completed. Changes remain in the working tree. The user file
+bin/img86box is untouched. Task scratch files were removed.
+Next steps: No further work is required for these two changes.

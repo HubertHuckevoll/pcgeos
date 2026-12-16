@@ -15,11 +15,11 @@
 @include "htmlview.goh"
 
 #ifdef __BORLANDC__
-#pragma codeseg URLText_TEXT
+#pragma codeseg URLTEXT2_TEXT
 #pragma option -dc-
 #endif
 #ifdef __WATCOMC__
-#pragma code_seg("URLText_TEXT")
+#pragma code_seg("URLTEXT2_TEXT")
 #endif
 
 /********************************************************************
