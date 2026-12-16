@@ -61,28 +61,93 @@ endif
 # For OpenConnection
 library    socket
 
-resource   URLFetchEngine_TEXT  code fixed
+# Keep the existing resource IDs. Append new resources after this list.
+nosort
 
-resource   AppResource          ui-object
-resource   Interface            ui-object
-resource   StatusResource       ui-object
-resource   ToolbarResource      ui-object
-resource   SearchResource       ui-object
-resource   DownloadDialogResource ui-object
-resource   FileResource         ui-object
-resource   EditResource         ui-object
-resource   ViewResource         ui-object
-resource   NavigateResource     ui-object
-resource   OptionsResource      ui-object
-resource   WindowResource       ui-object
+resource         URLFetchEngine_TEXT                code fixed
+resource         ASM_TEXT                           code read-only shared discardable
+resource         UIAction_TEXT                      code read-only shared discardable
+resource         Navigation_TEXT                    code read-only shared discardable
+resource         HTMLVIEW_TEXT                      code read-only shared discardable
+resource         UIRare_TEXT                        code read-only shared discardable
+resource         UIOften_TEXT                       code read-only shared discardable
+resource         LoadURL_TEXT                       code read-only shared discardable
+resource         scrapbk_TEXT                       code read-only shared discardable
+resource         AWATCHER_TEXT                      code read-only shared discardable
+resource         GLBANIM_TEXT                       code read-only shared discardable
+resource         OpenClos_TEXT                      code read-only shared discardable
+resource         StatText_TEXT                      code read-only shared discardable
+resource         Init_TEXT                          code read-only shared discardable
+resource         URLDocument_TEXT                   code read-only shared discardable
+resource         URLDocumentControl_TEXT            code read-only shared discardable
+resource         URLFrame_TEXT                      code read-only shared discardable
+resource         FRFETCH3_TEXT                      code read-only shared discardable
+resource         FRFETCH_TEXT                       code read-only shared discardable
+resource         FRFETCH2_TEXT                      code read-only shared discardable
+resource         URLText_TEXT                       code read-only shared discardable
+resource         URLTEXT2_TEXT                      code read-only shared discardable
+resource         NAVCACHE_TEXT                      code read-only shared discardable
+resource         ImportG_TEXT                       code read-only shared discardable
+resource ifdef   FAVORCLS_TEXT                      code read-only shared discardable
+resource ifdef   FAVORITE_TEXT                      code read-only shared discardable
+resource         DownloadProgressDialogResource     ui-object
+resource         AppResource                        ui-object
+resource         FileResource                       ui-object
+resource         EditResource                       ui-object
+resource         ViewResource                       ui-object
+resource         OptionsResource                    ui-object
+resource         NavigateResource                   ui-object
+resource ifdef   FavoriteManagerResource            object
+resource ifdef   FavoriteUIResource                 ui-object
+resource ifdef   FavoriteUIOrganizeResource         ui-object
+resource ifdef   FavoriteUIListDialogResource       ui-object
+resource ifdef   FavoriteCreateResource             ui-object
+resource ifdef   FavoriteCreateGroupResource        ui-object
+resource         HTMLMenuResource                   ui-object
+resource         SearchResource                     ui-object
+resource         WindowResource                     ui-object
+resource         DownloadDialogResource             ui-object
+resource         CacheCleanupDialogResource         ui-object
+resource         StatusResource                     ui-object
+resource         ToolbarResource                    ui-object
+resource         HelpUIResource                     ui-object
+resource         HelpFrameResource                  object
+resource         PCRootResource                     object
+resource         PCResource                         ui-object
+resource         ToolMonikerResource                ui-object
+resource         TopIcons1Resource                  ui-object
+resource         TopIcons2Resource                  ui-object
+resource         TopIcons3Resource                  ui-object
+resource         TopIcons4Resource                  lmem read-only shared
+resource         Interface                          ui-object
+resource         HTMLResource                       lmem read-only shared
+resource         GlobeResource1                     lmem
+resource         GlobeResource2                     lmem
+resource         GlobeResource3                     lmem
+resource         GlobeResource4                     lmem
+resource         GlobeResource5                     lmem
+resource         GlobeResource6                     lmem
+resource         GlobeResource7                     lmem
+resource         GlobeResource8                     lmem
+resource         GlobeResource9                     lmem
+resource         GlobeResource10                    lmem
+resource         GlobeResource11                    lmem
+resource         GlobeResource12                    lmem
+resource         GlobeResource13                    lmem
+resource         GlobeResource14                    lmem
+resource         GlobeResource15                    lmem
+resource         DocGroupResource                   object
+resource         UIResource                         ui-object
+resource         ViewGroupTemplateResource          ui-object
+resource         ViewTemplateResource               ui-object
+resource         FrameResource                      object
+resource         FrameTemplateResource              object
+resource         TextResource                       object
+resource         URLFetchEngineResource             object
+resource         ImportThreadEngineResource         object
+resource ifdef   FavoritesStrings                   lmem read-only shared
 
-resource   UIResource           ui-object
 
-resource   FrameResource        object
-resource   TextResource         object
-resource   DocGroupResource     object
-
-resource   HTMLResource         lmem read-only shared
 
 ifdef COMPILE_OPTION_BOOKMARKS
 resource   BookmarkUIResource   ui-object
@@ -90,11 +155,6 @@ export     BookmarksDialogClass
 endif
 
 ifdef COMPILE_OPTION_FAVORITES
-resource   FavoriteUIResource               ui-object
-resource   FavoriteCreateResource           ui-object
-resource   FavoriteUIListDialogResource     ui-object
-resource   FavoriteUIOrganizeResource       ui-object
-resource   FavoriteCreateGroupResource      ui-object
 export     FavoritesDialogClass
 export     FavoriteCreateDialogClass
 export     FavoriteCreateGroupDialogClass
@@ -103,16 +163,6 @@ endif
 ifdef COMPILE_OPTION_LOCAL_PAGES
 resource   LocalUIResource      ui-object
 endif
-resource   HTMLMenuResource     ui-object
-
-resource   TopIcons1Resource    ui-object
-resource   TopIcons2Resource    ui-object
-resource   TopIcons3Resource    ui-object
-resource   TopIcons4Resource    lmem read-only shared
-resource   ToolMonikerResource   ui-object
-
-resource   HelpUIResource       ui-object
-resource   HelpFrameResource  object
 
 export     URLDocumentControlClass
 export     URLDocumentClass
@@ -130,25 +180,8 @@ export     WMViewControlClass
 export     WMSearchReplaceControlClass
 
 ifdef COMPILE_OPTION_FAVORITES
-resource   FavoriteManagerResource      object
 export     FavoriteManagerClass
-resource   FavoritesStrings             lmem read-only shared
 endif
-
-#
-#these two only needed for COMPILE_OPTION_PARENTAL_CONTROL
-#
-resource   PCResource		ui-object
-resource   PCRootResource	object
-
-resource   ViewGroupTemplateResource    ui-object
-resource   ViewTemplateResource         ui-object
-resource   FrameTemplateResource        object
-
-resource   CacheCleanupDialogResource   ui-object
-# File-transfer progress dialog
-resource   DownloadProgressDialogResource ui-object
-
 
 export     URLDocumentGroupClass
 export	   FastStatusClass
@@ -169,3 +202,6 @@ export     WindowOpenInteractionClass
 endif
 
 usernotes "Copyright 1994-2002  Breadbox Computer Company LLC  All Rights Reserved"
+
+# Progressive image callbacks and stream helpers use one small resource.
+resource URLTextProgress_TEXT code read-only shared discardable

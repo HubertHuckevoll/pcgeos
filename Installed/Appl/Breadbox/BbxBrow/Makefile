@@ -5,61 +5,61 @@
 #
 GEODE           = bbxbrow
 ASMTOOLS        = asmtoolsManager.asm
-HTMLVIEW        = HTMLViewNavigation.goc HTMLViewOptions.goc\
-                  HTMLViewOperation.goc HTMLViewStatus.goc AutoBrowse.goc\
-                  Scrapbook.goc HTMLView.goc AllocWatcher.goc\
-                  GlobeAnimation.goc HTMLViewLifecycle.goc PortalEmail.goc\
+CACHE           = CacheInternal.h CacheLifetime.goc ObjectCache.goc\
+                  SourceCache.goc
+COLLECTIONS     = BookmarksDialog.goc BookmarksStore.goc\
+                  FavoritesCreate.goc FavoritesDialog.goc\
+                  FavoritesStore.goc
+HTMLVIEW        = AllocWatcher.goc AutoBrowse.goc GlobeAnimation.goc\
+                  HTMLView.goc HTMLViewLifecycle.goc HTMLViewNavigation.goc\
+                  HTMLViewOperation.goc HTMLViewOptions.goc\
+                  HTMLViewStatus.goc PortalEmail.goc Scrapbook.goc\
                   StatusText.goc
 INIT            = Init.goc
-URLDOC          = URLDocumentHistory.goc URLDocumentNavigation.goc\
-                  URLDocumentLocalPage.goc URLDocument.goc
-URLDOCCT        = URLDocumentControl.goc
-URLFETCH        = URLSupport.goc URLLoad.goc URLFetchEngine.goc
-URLFRAME        = URLFrameTree.goc URLFrameNavigation.goc\
-                  URLFrameScript.goc URLFramePage.goc URLFrameFetch.goc\
-                  URLFrame.goc URLFrameGeometry.goc URLFrameTimers.goc
-URLTEXT         = MemStream.c MemStream.h URLTextInternal.h\
-                  URLTextClipboard.goc URLTextLinks.goc URLTextPrint.goc\
-                  URLTextScript.goc URLText.goc URLTextImageProgress.goc\
-                  URLTextImages.goc
-CACHE           = CacheInternal.h SourceCache.goc CacheLifetime.goc\
-                  ObjectCache.goc
 MIME            = ContentHandling.goc GraphicImport.goc
-COLLECTIONS     = BookmarksDialog.goc BookmarksStore.goc\
-                  FavoritesDialog.goc FavoritesCreate.goc\
-                  FavoritesStore.goc
+URLDOC          = URLDocument.goc URLDocumentHistory.goc\
+                  URLDocumentLocalPage.goc URLDocumentNavigation.goc
+URLDOCCT        = URLDocumentControl.goc
+URLFETCH        = URLLoad.goc URLSupport.goc URLFetchEngine.goc
+URLFRAME        = URLFrame.goc URLFrameFetch.goc URLFrameGeometry.goc\
+                  URLFrameNavigation.goc URLFramePage.goc\
+                  URLFrameScript.goc URLFrameTimers.goc URLFrameTree.goc
+URLTEXT         = MemStream.c MemStream.h URLTextInternal.h URLText.goc\
+                  URLTextClipboard.goc URLTextImageProgress.goc\
+                  URLTextImages.goc URLTextLinks.goc URLTextPrint.goc\
+                  URLTextScript.goc
 UI_TO_RDFS      =
-OBJS            = HTMLViewNavigation.obj HTMLViewOptions.obj\
-                  HTMLViewOperation.obj HTMLViewStatus.obj AutoBrowse.obj\
-                  Scrapbook.obj HTMLView.obj AllocWatcher.obj\
-                  GlobeAnimation.obj HTMLViewLifecycle.obj PortalEmail.obj\
-                  StatusText.obj Init.obj URLDocumentHistory.obj\
-                  URLDocumentNavigation.obj URLDocumentLocalPage.obj\
-                  URLDocument.obj URLDocumentControl.obj URLSupport.obj\
-                  URLLoad.obj URLFetchEngine.obj URLFrameTree.obj\
-                  URLFrameNavigation.obj URLFrameScript.obj\
-                  URLFramePage.obj URLFrameFetch.obj URLFrame.obj\
-                  URLFrameGeometry.obj URLFrameTimers.obj MemStream.obj\
-                  URLTextClipboard.obj URLTextLinks.obj URLTextPrint.obj\
-                  URLTextScript.obj URLText.obj URLTextImageProgress.obj\
-                  URLTextImages.obj SourceCache.obj CacheLifetime.obj\
-                  ObjectCache.obj ContentHandling.obj GraphicImport.obj\
+OBJS            = CacheLifetime.obj ObjectCache.obj SourceCache.obj\
                   BookmarksDialog.obj BookmarksStore.obj\
-                  FavoritesDialog.obj FavoritesCreate.obj\
-                  FavoritesStore.obj
+                  FavoritesCreate.obj FavoritesDialog.obj\
+                  FavoritesStore.obj AllocWatcher.obj AutoBrowse.obj\
+                  GlobeAnimation.obj HTMLView.obj HTMLViewLifecycle.obj\
+                  HTMLViewNavigation.obj HTMLViewOperation.obj\
+                  HTMLViewOptions.obj HTMLViewStatus.obj PortalEmail.obj\
+                  Scrapbook.obj StatusText.obj Init.obj ContentHandling.obj\
+                  GraphicImport.obj URLDocument.obj URLDocumentHistory.obj\
+                  URLDocumentLocalPage.obj URLDocumentNavigation.obj\
+                  URLDocumentControl.obj URLLoad.obj URLSupport.obj\
+                  URLFetchEngine.obj URLFrame.obj URLFrameFetch.obj\
+                  URLFrameGeometry.obj URLFrameNavigation.obj\
+                  URLFramePage.obj URLFrameScript.obj URLFrameTimers.obj\
+                  URLFrameTree.obj MemStream.obj URLText.obj\
+                  URLTextClipboard.obj URLTextImageProgress.obj\
+                  URLTextImages.obj URLTextLinks.obj URLTextPrint.obj\
+                  URLTextScript.obj
 COMMON          = bookclas.goh bookmark.goh favorcls.goh favorite.goh\
-                  glbanim.goh javascr.h prodgpc.goh prodndo.goh\
-                  stattext.goh htmlv_ui.goh urlfetch.goh htmlview.goh\
+                  glbanim.goh htmlv_ui.goh htmlview.goh javascr.h\
+                  prodgpc.goh prodndo.goh stattext.goh urlfetch.goh\
                   importg.goh options.goh prodbbx.goh
 MODULES         = ASMTOOLS
-CMODULES        = htmlview init urldoc urldocct urlfetch urlframe urltext\
-                  cache mime collections
-SRCS            = $(ASMTOOLS) $(HTMLVIEW) $(INIT) $(URLDOC) $(URLDOCCT)\
-                  $(URLFETCH) $(URLFRAME) $(URLTEXT) $(CACHE) $(MIME)\
-                  $(COLLECTIONS) $(COMMON)
+CMODULES        = cache collections htmlview init mime urldoc urldocct\
+                  urlfetch urlframe urltext
+SRCS            = $(ASMTOOLS) $(CACHE) $(COLLECTIONS) $(HTMLVIEW) $(INIT)\
+                  $(MIME) $(URLDOC) $(URLDOCCT) $(URLFETCH) $(URLFRAME)\
+                  $(URLTEXT) $(COMMON)
 LOBJS           =
 
-PRODUCTS        = AB DBCS ABDBCS 
+PRODUCTS        = AB ABDBCS DBCS 
 
 SYSMAKEFILE     = geode.mk
 
@@ -80,10 +80,10 @@ SYSMAKEFILE     = geode.mk
 #include "AB/$(DEPFILE)"
 #endif
 
-#if exists(DBCS/$(DEPFILE))
-#include "DBCS/$(DEPFILE)"
-#endif
-
 #if exists(ABDBCS/$(DEPFILE))
 #include "ABDBCS/$(DEPFILE)"
+#endif
+
+#if exists(DBCS/$(DEPFILE))
+#include "DBCS/$(DEPFILE)"
 #endif

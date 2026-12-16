@@ -27,7 +27,7 @@ sub function {
 my $root = "$FindBin::Bin/../../../..";
 my $source = read_source("$FindBin::Bin/../htmlpars/opentags.goc");
 my $parser = read_source("$FindBin::Bin/../htmlpars/htmlpars.goc");
-my $browser = read_source("$root/Appl/Breadbox/BbxBrow/urlframe/FRFETCH.goc");
+my $browser = read_source("$root/Appl/Breadbox/BbxBrow/urlframe/URLFrameFetch.goc");
 my $header = read_source("$FindBin::Bin/../internal.h");
 $header =~ /^#define HTML_IMAGE_SELECT_SMALLEST ([01])$/m or die "Missing policy\n";
 my $default = $1;

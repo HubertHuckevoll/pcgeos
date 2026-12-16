@@ -20,11 +20,11 @@
 #include <sem.h>
 
 #ifdef __BORLANDC__
-#pragma codeseg URLText_TEXT
+#pragma codeseg URLTextProgress_TEXT
 #pragma option -dc-
 #endif
 #ifdef __WATCOMC__
-#pragma code_seg("URLText_TEXT")
+#pragma code_seg("URLTextProgress_TEXT")
 #endif
 
 /* Preserve the original callback compiler option. */
@@ -78,7 +78,7 @@ extern Boolean G_fetchWhileImport;
 
 
 extern void _pascal WakeUp(word *queueP);
-extern void _pascal Block(word *queueP, Boolean *flag,
+extern void _pascal Block(word *queueP, word *flag,
     dword *bytesAvailP, dword *preReadOffsetP,
     word needed);
 

@@ -18,11 +18,11 @@
 #include <Ansi/string.h>
 
 #ifdef __BORLANDC__
-#pragma codeseg URLText_TEXT
+#pragma codeseg URLTextProgress_TEXT
 #pragma option -dc-
 #endif
 #ifdef __WATCOMC__
-#pragma code_seg("URLText_TEXT")
+#pragma code_seg("URLTextProgress_TEXT")
 #endif
 
 #define MEM_STREAM_BLOCK_SIZE 8192
@@ -45,7 +45,7 @@ MemHandle MemStreamInit(MemHandle stream)
 
     if (stream) {
         streamP = MemPLock(stream);
-        (byte *)blkP = (byte *)streamP + sizeof(MemStreamHeader);
+        blkP = (MemHandle *)((byte *)streamP + sizeof(MemStreamHeader));
         for (i = 0; i < streamP->maxBlk; i++) {
             if (!blkP[i]) break;
             MemFree(blkP[i]);
@@ -80,7 +80,7 @@ void MemStreamDelete(MemHandle stream, word bufSize, Boolean emptyLast)
     last = streamP->head/MEM_STREAM_BLOCK_SIZE;
     if (emptyLast && (streamP->head == streamP->tail)) last++;
     /* free blocks before head */
-    (byte *)blkP = (byte *)streamP + sizeof(MemStreamHeader);
+    blkP = (MemHandle *)((byte *)streamP + sizeof(MemStreamHeader));
     for (i = 0; i < last; i++) {
         if (blkP[i]) {
             MemFree(blkP[i]);
@@ -96,41 +96,36 @@ word MemStreamRead(MemHandle stream, void *buffer, word bufSize, word offset)
     MemStreamHeader *streamP;
     MemHandle *blkP;
     byte *dataP;
-    word blockOffset, dataOffset;
-    word bytesInFirstBlock, bytesInNextBlock;
+    dword pos;
+    word blockOffset, dataOffset, toCopy;
     word ret = 0;
 
     streamP = MemPLock(stream);
-    if (bufSize > (streamP->tail - streamP->head)) {
-        bufSize = streamP->tail - streamP->head;
+
+    /* A pre-read can skip several blocks, for example for a large JPEG
+       EXIF header. Start at head + offset and copy across block boundaries. */
+    pos = streamP->head + offset;
+    if (pos >= streamP->tail) {
+        bufSize = 0;    /* handles no more data because of write overflow */
+    } else if (bufSize > (streamP->tail - pos)) {
+        bufSize = (word)(streamP->tail - pos);
     }
-    if (bufSize) {  /* handles no more data because of write overflow */
-        (byte *)blkP = (byte *)streamP + sizeof(MemStreamHeader);
-        /* copy from start block */
-        blockOffset = streamP->head/MEM_STREAM_BLOCK_SIZE;
-        if (blkP[blockOffset]) {
-            dataP = MemLock(blkP[blockOffset]);
-            dataOffset = streamP->head % MEM_STREAM_BLOCK_SIZE;
-            dataP += dataOffset;
-            bytesInFirstBlock = MEM_STREAM_BLOCK_SIZE-dataOffset;
-            if (bufSize > bytesInFirstBlock) {
-                bytesInNextBlock = bufSize - bytesInFirstBlock;
-            } else {
-                bytesInFirstBlock = bufSize;
-                bytesInNextBlock = 0;
-            }
-            memcpy(buffer, dataP + offset, bytesInFirstBlock);
-            ret += bytesInFirstBlock;
-            MemUnlock(blkP[blockOffset]);
-            /* copy from next block, if needed */
-            if (bytesInNextBlock && blkP[blockOffset+1]) {
-                dataP = MemLock(blkP[blockOffset+1]);
-                memcpy((byte *)buffer+bytesInFirstBlock, dataP, bytesInNextBlock);
-                ret += bytesInNextBlock;
-                MemUnlock(blkP[blockOffset+1]);
-            }
-        }
+
+    blkP = (MemHandle *)((byte *)streamP + sizeof(MemStreamHeader));
+    while (bufSize) {
+        blockOffset = (word)(pos/MEM_STREAM_BLOCK_SIZE);
+        if (!blkP[blockOffset]) break;
+        dataOffset = (word)(pos % MEM_STREAM_BLOCK_SIZE);
+        toCopy = MEM_STREAM_BLOCK_SIZE-dataOffset;
+        if (toCopy > bufSize) toCopy = bufSize;
+        dataP = MemLock(blkP[blockOffset]);
+        memcpy((byte *)buffer+ret, dataP+dataOffset, toCopy);
+        MemUnlock(blkP[blockOffset]);
+        ret += toCopy;
+        pos += toCopy;
+        bufSize -= toCopy;
     }
+
     MemUnlockV(stream);
     return ret;
 }
@@ -146,7 +141,7 @@ void MemStreamWrite(MemHandle stream, void *buffer, word bufSize)
 
     streamP = MemPLock(stream);
     if ((streamP->tail + (dword)bufSize) < (dword)MEM_STREAM_BLOCK_SIZE*(dword)MEM_STREAM_INIT_BLKS) {
-        (byte *)blkP = (byte *)streamP + sizeof(MemStreamHeader);
+        blkP = (MemHandle *)((byte *)streamP + sizeof(MemStreamHeader));
         /* copy to start block */
         blockOffset = streamP->tail/MEM_STREAM_BLOCK_SIZE;
         if (!blkP[blockOffset]) {

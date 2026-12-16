@@ -66,9 +66,9 @@ XCCOMFLAGS += $(.TARGET:T:R:MHTMLView:S|HTMLView|-nt=HTMLVIEW_TEXT|) \
              $(.TARGET:T:R:MCacheLifetime:S|CacheLifetime|-nt=Init_TEXT|) \
              $(.TARGET:T:R:MSourceCache:S|SourceCache|-nt=NAVCACHE_TEXT|) \
              $(.TARGET:T:R:MObjectCache:S|ObjectCache|-nt=NAVCACHE_TEXT|) \
-             $(.TARGET:T:R:MMemStream:S|MemStream|-nt=URLText_TEXT|) \
+             $(.TARGET:T:R:MMemStream:S|MemStream|-nt=URLTextProgress_TEXT|) \
              $(.TARGET:T:R:MURLTextImages:S|URLTextImages|-nt=URLText_TEXT|) \
-             $(.TARGET:T:R:MURLTextImageProgress:S|URLTextImageProgress|-nt=URLText_TEXT|) \
+             $(.TARGET:T:R:MURLTextImageProgress:S|URLTextImageProgress|-nt=URLTextProgress_TEXT|) \
              $(.TARGET:T:R:MURLTextLinks:S|URLTextLinks|-nt=URLText_TEXT|) \
              $(.TARGET:T:R:MURLTextPrint:S|URLTextPrint|-nt=URLText_TEXT|) \
              $(.TARGET:T:R:MURLTextScript:S|URLTextScript|-nt=URLText_TEXT|) \
