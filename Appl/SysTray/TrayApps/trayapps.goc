@@ -1145,9 +1145,14 @@ TrayAppsEndQT(optr oself)
  ***********************************************************************/
 @method TrayAppsInteractionClass, MSG_VIS_RECALC_SIZE
 {
+    VisCompInstance *visP;
+
     pself = ObjDerefGen(oself);
     if (pself->TAII_isEmpty)
     {
+        /* The target draws inside the control. Redraw its full bounds. */
+        visP = ObjDerefVis(oself);
+        visP->VCI_geoAttrs &= ~VCGA_ONLY_DRAWS_IN_MARGINS;
         return(MAKE_SIZE_DWORD(DROP_TARGET_WIDTH, DROP_TARGET_HEIGHT));
     }
 
