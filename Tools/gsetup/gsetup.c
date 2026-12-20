@@ -48,6 +48,7 @@ static int _pascal CopyFile(const char *fromP, const char *toP)
     unsigned n;
     int failed;
 
+    printf("Copying %s\n", toP);
     inP = fopen(fromP, "rb");
     if (!inP) return 1;
     outP = fopen(toP, "wb");
