@@ -17,7 +17,7 @@ PRODUCT = REPO / 'Tools/build/product/bbxensem'
 ROOT = HOME / 'EnsUpdStartup'
 SERVER = ROOT / 'Server'
 ZIPS = SERVER / 'public/zips'
-ORIGIN = 'https://localhost:8443'
+ORIGIN = 'https://localhost:8444'
 KEYS = HOME / '.local/share/EnsUpdStartup'
 # Pin the original NC releases and the Linux test executable.
 ASSETS = {

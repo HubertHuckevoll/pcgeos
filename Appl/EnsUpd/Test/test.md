@@ -14,7 +14,7 @@ Use the following checkouts.
 
 Follow the [PC/GEOS build instructions](../../README.md#how-to-build) and complete an NC build. Use the same shell with WATCOM, ROOT_DIR, LOCAL_ROOT and PATH set for the build. Both EC and NC builds of EnsUpd must work. The test installation uses the NC geode.
 
-Install Bash, Git, Python 3 with SSL support at /usr/bin/python3, OpenSSL, curl, zip, unzip, find, awk and sed. Use a systemd user session with systemd-run and systemctl. Keep TCP port 8443 free on 127.0.0.1. Use a file system that permits execution of the Basebox binary under your home directory.
+Install Bash, Git, Python 3 with SSL support at /usr/bin/python3, OpenSSL, curl, zip, unzip, find, awk and sed. Use a systemd user session with systemd-run and systemctl. Keep TCP port 8444 free on 127.0.0.1. Use a file system that permits execution of the Basebox binary under your home directory.
 
 Check the environment before setup.
 
@@ -49,7 +49,7 @@ Start the disposable installation with this command on each full launch.
 ~/EnsUpdStartup/start.sh
 ```
 
-The script checks https://localhost:8443 and starts the ensupd-startup user service if necessary. It clears the Basebox override and calls the outer launcher. Initial setup runs without UPDATE.BAT. Open Ensemble Update in WORLD.
+The script checks https://localhost:8444 and starts the ensupd-startup user service if necessary. It clears the Basebox override and calls the outer launcher. Initial setup runs without UPDATE.BAT. Open Ensemble Update in WORLD.
 
 - Start with Release. Confirm that both columns show 600 in normal text and installation is disabled. The initial Basebox directory is 202.
 - Select Beta. Confirm that 600BETA1 is green. Install and exit Ensemble completely. Restart with the same command. Verify that only the PC/GEOS ZIP was requested and both Basebox launchers are unchanged.
@@ -73,12 +73,12 @@ Close Ensemble Update after any active operation finishes. Leave it closed until
 python3 Appl/EnsUpd/Test/stage.py --rebuild
 ```
 
-The command builds both variants with https://localhost:8443 and replaces only ~/EnsUpdStartup/ENSEMBLE/WORLD/ENSUPD.GEO. It preserves the packages, certificates, installed versions, settings and server scripts. Open Ensemble Update again in WORLD. The normal build uses the production service. Do not copy that geode into the test installation.
+The command builds both variants with https://localhost:8444 and replaces only ~/EnsUpdStartup/ENSEMBLE/WORLD/ENSUPD.GEO. It preserves the packages, certificates, installed versions, settings and server scripts. Open Ensemble Update again in WORLD. The normal build uses the production service. Do not copy that geode into the test installation.
 
 ### Troubleshooting and reset
 
 - If setup fails during the build, repeat the environment checks. Check that Installed/Appl/EnsUpd contains Makefile and dependencies.mk and that ~/pcgeos-tools/aihelp.py is executable.
-- If the service fails, check `systemctl --user status ensupd-startup.service`, ~/EnsUpdStartup/Server/requests.log and `ss -ltnp 'sport = :8443'`. Resolve any port conflict before you retry with --server-only.
+- If the service fails, check `systemctl --user status ensupd-startup.service`, ~/EnsUpdStartup/Server/requests.log and `ss -ltnp 'sport = :8444'`. Resolve any port conflict before you retry with --server-only.
 - If HTTPS fails, check the system clock and run `openssl verify -CAfile ~/EnsUpdStartup/Server/ca.pem -verify_hostname localhost ~/EnsUpdStartup/Server/localhost.pem`. Keep the server certificate, key and Basebox fixtures from the same setup. If they differ or the certificate expired, create a fresh installation.
 - If --rebuild reports an open geode, close Ensemble Update. If the file stays open, exit the disposable Ensemble session and retry.
 - For a fresh baseline or after an incomplete setup, exit Ensemble and stop the test service with ~/EnsUpdStartup/start.sh --stop if the script exists. Move both ~/EnsUpdStartup and ~/.local/share/EnsUpdStartup to unused backup names if present. Run the initial setup again. It refuses to overwrite either directory.

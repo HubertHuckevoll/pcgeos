@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 root=$PWD
 unit=ensupd-startup
-origin=https://localhost:8443
+origin=https://localhost:8444
 case "${1:-}" in
     --stop) exec systemctl --user stop "$unit.service" ;;
     --server-only|'') ;;

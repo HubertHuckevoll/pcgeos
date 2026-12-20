@@ -47,7 +47,7 @@ class StagingHandler(SimpleHTTPRequestHandler):
 
 
 handler = partial(StagingHandler, directory=public)
-with ThreadingHTTPServer(('127.0.0.1', 8443), handler) as server:
+with ThreadingHTTPServer(('127.0.0.1', urlsplit(origin).port), handler) as server:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert_file, key_file)
     server.socket = context.wrap_socket(server.socket, server_side=True)
