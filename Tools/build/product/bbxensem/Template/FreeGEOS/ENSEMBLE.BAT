@@ -21,7 +21,7 @@ del UPDATE.BAT
 if exist UPDATE.BAT goto FAILED
 
 :LOAD
-if "%ENSSWAT%"=="1" goto END
+if "%1"=="/SETUP" goto END
 EC-dos(loader.exe) %1 %2 %3 %4 %5 %6 %7 %8 %9
 goto END
 
