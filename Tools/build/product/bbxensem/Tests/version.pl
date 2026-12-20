@@ -9,7 +9,7 @@ use FindBin;
 my $root = abs_path("$FindBin::Bin/../../../../..");
 my $tmp = tempdir(CLEANUP => 1);
 local $ENV{ROOT_DIR} = $root;
-local $ENV{versionTag} = 'BLD1614';
+local $ENV{versionTag} = 'bld1614';
 local $ENV{layoutInstallRoot} = 'ENSEMBLE/FREEGEOS/BLD1614/SETUP/INSTALL';
 
 for my $target ('fg', 'ntbbx') {
@@ -25,6 +25,12 @@ for my $target ('fg', 'ntbbx') {
         $log =~ /No errors\./ or die $log;
 
         my $path = "$dest/localpc/ENSEMBLE";
+        if ($target eq 'fg') {
+            my $ini = $ec eq 'true' ? 'NETEC.INI' : 'NET.INI';
+            open my $net, '<:raw', "$path/FREEGEOS/BLD1614/BOOT/$ini" or die "$ini: $!\n";
+            my $text = do { local $/; <$net> };
+            $text =~ /^versionTag = BLD1614\r?$/m or die "Wrong update tag in $ini\n";
+        }
         $path .= '/FREEGEOS/BLD1614/SETUP/ACTIVATE' if $target eq 'fg';
         !-e "$path/GFS.INI" or die "GFS.INI is still staged for activation\n"
             if $target eq 'fg';

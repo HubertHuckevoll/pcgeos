@@ -70,10 +70,6 @@ OLD_PATH=$PWD
 cd ${destdir}/localpc
 rm ${destdir}/localpc/IPX_STAT.TXT
 rm ENSEMBLE/INIT.BAT
-# A development Basebox has no packaged release tag.
-case "${BASEBOX##*/}" in
-    basebox|basebox.exe) echo "set BASEBOX_RELEASE_TAG=NO-TAG" >> ENSEMBLE/INIT.BAT ;;
-esac
 if [ "$GEOS_CENTRAL_STORAGE" != "" ]; then
    echo mount s: %GEOS_CENTRAL_STORAGE% >> ENSEMBLE/INIT.BAT
 fi

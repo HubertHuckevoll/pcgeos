@@ -83,7 +83,7 @@
 
 /* Keep each heading in the same column as its values. */
 @object GenInteractionClass Table = {
-    GI_comp = @Components, @LocalVersions, @ServerVersions;
+    GI_comp = @LocalVersions, @ServerVersions;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_CUSTOM_CHILD_SPACING = 14;
@@ -93,17 +93,8 @@
     HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
     HINT_BORDERED_GROUP_STYLE;
 }
-@object GenInteractionClass Components = {
-    GI_comp = @Component, @GeoLabel, @BoxLabel;
-    HINT_ORIENT_CHILDREN_VERTICALLY;
-    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
-    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
-    HINT_DIVIDE_HEIGHT_EQUALLY;
-    HINT_CUSTOM_CHILD_SPACING = 8;
-    HINT_LEFT_JUSTIFY_CHILDREN;
-}
 @object GenInteractionClass LocalVersions = {
-    GI_comp = @LocalLabel, @GeoLocal, @BoxLocal;
+    GI_comp = @LocalLabel, @GeoLocal;
     HINT_ORIENT_CHILDREN_VERTICALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
@@ -112,7 +103,7 @@
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 @object GenInteractionClass ServerVersions = {
-    GI_comp = @ServerLabel, @GeoServer, @BoxServer;
+    GI_comp = @ServerLabel, @GeoServer;
     HINT_ORIENT_CHILDREN_VERTICALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
     HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
@@ -120,15 +111,10 @@
     HINT_CUSTOM_CHILD_SPACING = 8;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
-@object GenGlyphClass Component = { GI_visMoniker = " "; }
 @object GenGlyphClass LocalLabel = {}
 @object GenGlyphClass ServerLabel = {}
-@object GenGlyphClass GeoLabel = { GI_visMoniker = "PC/GEOS"; }
-@object GenGlyphClass BoxLabel = { GI_visMoniker = "Basebox"; }
 @object GenGlyphClass GeoLocal = { GI_visMoniker = "-"; }
-@object GenGlyphClass BoxLocal = { GI_visMoniker = "-"; }
 @object GenGlyphClass GeoServer = { GI_visMoniker = "-"; }
-@object GenGlyphClass BoxServer = { GI_visMoniker = "-"; }
 @object GenValueClass ProgressBar = {
     GI_states = @default & ~GS_USABLE;
     GI_attrs = @default | GA_READ_ONLY;
@@ -142,7 +128,12 @@
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_FIXED_SIZE = {0, SST_PIXELS | 8};
 }
-@object GenGlyphClass Status = {}
+@object GenTextClass Status = {
+    GI_attrs = @default | GA_READ_ONLY;
+    ATTR_GEN_TEXT_NEVER_MAKE_SCROLLABLE;
+    HINT_INITIAL_SIZE = { SST_AVG_CHAR_WIDTHS | 28, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
 @object GenInteractionClass ProgressGroup = {
     GI_states = @default & ~GS_USABLE;
     GI_comp = @Status, @ProgressBar;
@@ -203,9 +194,8 @@ typedef struct {
 
 @start Strings, data;
 @chunk char Unknown[] = "Unknown";
-@chunk char Untagged[] = "Build without Release-Tag";
 @chunk char Unsupported[] = "Updates are unavailable in this session.";
-@chunk char NoPlatform[] = "Cannot verify that this PC/GEOS update is compatible.";
+@chunk char NoPlatform[] = "The PC/GEOS update does not specify a platform. This installation requires pm32.";
 @chunk char Failed[] = "Request failed";
 @chunk char Invalid[] = "Invalid offer";
 @chunk char NeedLaunch[] = "This installation cannot prepare updates.";
@@ -237,13 +227,22 @@ typedef struct {
     {GR_DRAW_TEXT_OPTR, 0, 0, @AvailableText},
     GR_END_GSTRING
 };
+@chunk char OtherPlatform[] = "The PC/GEOS update is for a different platform. This installation requires pm32.";
+@chunk char NeedEnglish[] = "The PC/GEOS update is in a different language. This installation requires English.";
+@chunk char NeedGerman[] = "The PC/GEOS update is in a different language. This installation requires German.";
+@chunk char MissingLanguage[] = "The PC/GEOS update does not specify a language.";
+@chunk char Unavailable[] = "Unavailable";
+@chunk char NoEnglish[] = "No English PC/GEOS update is available on this channel.";
+@chunk char NoGerman[] = "No German PC/GEOS update is available on this channel.";
+@chunk char BadDependency[] = "The server did not supply valid information for the required Basebox update.";
 @end Strings;
 
 @start MonikerResource, data;
 @include "Art/token.goh"
 @end MonikerResource;
 
-static Offer geo, box;
+static Offer offer;
+static char geoTag[TAG_SIZE], boxTag[TAG_SIZE];
 static char language[5], platform[7];
 static word channel, available;
 static Boolean hasBox;
@@ -265,9 +264,23 @@ static void _pascal ShowStatus(optr label)
 {
     if (label == NullOptr) {
         @call ProgressGroup::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
+        if (!silent) @call Main::MSG_GEN_RESET_TO_INITIAL_SIZE(VUM_NOW);
     } else {
-        Label(@Status, label);
+        @call Status::MSG_VIS_TEXT_REPLACE_ALL_OPTR(label, 0);
         @call ProgressGroup::MSG_GEN_SET_USABLE(VUM_NOW);
+    }
+}
+
+static optr _pascal OfferError(OfferResult result)
+{
+    switch (result) {
+    case BAD_DEPENDENCY: return @BadDependency;
+    case NO_PLATFORM: return @NoPlatform;
+    case WRONG_PLATFORM: return @OtherPlatform;
+    case NO_LANGUAGE: return @MissingLanguage;
+    case WRONG_LANGUAGE: return !strcmp(language, "DE") ? @NeedGerman : @NeedEnglish;
+    case NO_CHANNEL: return !strcmp(language, "DE") ? @NoGerman : @NoEnglish;
+    default: return NullOptr;
     }
 }
 
@@ -278,28 +291,6 @@ static void _pascal Enable(optr obj, word enable)
     } else {
         @call obj::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     }
-}
-
-static void _pascal ShowLocal(optr obj, Offer *offerP, word part)
-{
-    char path[40];
-    word size;
-
-    if (ValidTag(offerP->local, part)) {
-        Text(obj, offerP->local);
-        return;
-    }
-    if (strcmp(offerP->local, "NO-TAG")) {
-        Label(obj, @Unknown);
-    } else if (part == GEOS_PART &&
-               !InitFileReadStringBuffer("gfs", "bootstrapPath", path, sizeof(path), &size) &&
-               BuildLabel(path)) {
-        /* The distribution identifies a local build only. Never send it. */
-        Text(obj, path);
-    } else {
-        Label(obj, @Untagged);
-    }
-    *offerP->local = 0;
 }
 
 /* Use the same application modes as GenApplicationIACPNewConnection.
@@ -350,14 +341,12 @@ static Boolean _pascal ManualLaunch(MemHandle blockH)
 
     silent = launchBlock && !ManualLaunch(launchBlock);
     @callsuper();
-    hasBox = !SysGetDosEnvironment("BASEBOX_RELEASE_TAG", box.local, sizeof(box.local));
-    if (!hasBox) {
-        @call BoxLabel::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
-        @call BoxLocal::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
-        @call BoxServer::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
-    }
-    if (InitFileReadStringBuffer("system", "versionTag", geo.local,
-                                 sizeof(geo.local), &size)) *geo.local = 0;
+    hasBox = HostIfDetect(HIF_API_HOST) != 0;
+    if (!hasBox || SysGetDosEnvironment("BASEBOX_RELEASE_TAG", boxTag, sizeof(boxTag)) ||
+        !ValidTag(boxTag, BOX_PART)) *boxTag = 0;
+    if (InitFileReadStringBuffer("system", "versionTag", geoTag,
+                                 sizeof(geoTag), &size) ||
+        !ValidTag(geoTag, GEOS_PART)) *geoTag = 0;
     if (InitFileReadStringBuffer("system", "languageTag", language,
                                  sizeof(language), &size) ||
         (strcmp(language, "EN") && strcmp(language, "DE"))) *language = 0;
@@ -367,8 +356,8 @@ static Boolean _pascal ManualLaunch(MemHandle blockH)
     @call Channel::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(channel, FALSE);
     @call LocalLabel::MSG_GEN_REPLACE_VIS_MONIKER_OPTR(@InstalledHeading, VUM_NOW);
     @call ServerLabel::MSG_GEN_REPLACE_VIS_MONIKER_OPTR(@AvailableHeading, VUM_NOW);
-    ShowLocal(@GeoLocal, &geo, GEOS_PART);
-    if (hasBox) ShowLocal(@BoxLocal, &box, BOX_PART);
+    if (*geoTag) Text(@GeoLocal, geoTag);
+    else Label(@GeoLocal, @Unknown);
     if (!silent) @call Main::MSG_GEN_SET_USABLE(VUM_NOW);
     @send, forceQueue self::MSG_EU_INITIAL_CHECK();
 }
@@ -602,18 +591,16 @@ static const char *_pascal ChannelName(void)
     return "release";
 }
 
-static void _pascal ServerTag(optr server, Offer *offerP, word part)
+static void _pascal ServerTag(word changed)
 {
     DisplayScheme scheme;
     DisplayClass display;
     word length, size;
     byte data[2 * (sizeof(OpDrawText) + TAG_SIZE) + 1];
     OpDrawText *drawP;
-    int order;
 
-    order = (available & part) ? CompareTags(offerP->tag, offerP->local) : 0;
-    if (!order) {
-        Text(server, offerP->tag);
+    if (!changed) {
+        Text(@GeoServer, offer.geo.tag);
         return;
     }
     @call application::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&scheme);
@@ -622,18 +609,18 @@ static void _pascal ServerTag(optr server, Offer *offerP, word part)
     if (display >= DC_COLOR_4) {
         data[size++] = GR_SET_TEXT_COLOR_INDEX;
         if (display >= DC_COLOR_8) {
-            data[size++] = order > 0 ? C_R0_G2_B0 : C_R2_G0_B0;
+            data[size++] = C_R0_G2_B0;
         } else {
-            data[size++] = order > 0 ? C_GREEN : C_RED;
+            data[size++] = C_GREEN;
         }
     }
-    length = strlen(offerP->tag);
+    length = strlen(offer.geo.tag);
     drawP = (OpDrawText *)(data + size);
     drawP->ODT_opcode = GR_DRAW_TEXT;
     drawP->ODT_x1 = drawP->ODT_y1 = 0;
     drawP->ODT_len = length;
     size += sizeof(OpDrawText);
-    memcpy(data + size, offerP->tag, length);
+    memcpy(data + size, offer.geo.tag, length);
     size += length;
     if (display < DC_COLOR_4) {
         memcpy(data + size, data, size);
@@ -641,24 +628,21 @@ static void _pascal ServerTag(optr server, Offer *offerP, word part)
         size *= 2;
     }
     data[size++] = GSEndString();
-    @call server::MSG_GEN_REPLACE_VIS_MONIKER(VUM_NOW, 0, 0,
+    @call GeoServer::MSG_GEN_REPLACE_VIS_MONIKER(VUM_NOW, 0, 0,
         size, VMDT_GSTRING, VMST_FPTR, (dword)data);
 }
 
-static void _pascal CheckOffer(word part, Offer *offerP, optr server)
+static optr _pascal CheckOffer(void)
 {
     FileHandle fileH;
     MemHandle dataH;
     dword size;
     char *dataP;
-    Boolean valid = FALSE;
+    OfferResult result = OFFER_INVALID;
 
-    *offerP->tag = *offerP->url = 0;
-    if (!BuildRequest(requestURL, ENSUPD_ORIGIN, part, ChannelName(), language,
-                      platform, offerP->local)) {
-        Label(server, @Invalid);
-        return;
-    }
+    *offer.geo.tag = 0;
+    if (!BuildRequest(requestURL, ENSUPD_ORIGIN, ChannelName(), language,
+                      platform, geoTag)) return @Invalid;
     fileH = Download(requestURL, FALSE, tempName);
     if (fileH) {
         size = FileSize(fileH);
@@ -668,19 +652,17 @@ static void _pascal CheckOffer(word part, Offer *offerP, optr server)
                 dataP = MemLock(dataH);
                 if (FileRead(fileH, dataP, (word)size, FALSE) == size &&
                     !memchr(dataP, 0, (word)size)) {
-                    valid = ParseOffer(dataP, ChannelName(), part, offerP);
+                    result = ParseOffer(dataP, language, hasBox ? boxTag : (void*)0, &offer);
                 }
                 MemFree(dataH);
             }
         }
     }
     RemoveDownload(fileH, tempName);
-    if (!*offerP->tag) {
-        Label(server, fileH ? @Invalid : @Failed);
-        return;
-    }
-    if (valid && strcmp(offerP->local, offerP->tag)) available |= part;
-    ServerTag(server, offerP, part);
+    if (!fileH) return @Failed;
+    if (result == NO_CHANNEL) Label(@GeoServer, @Unavailable);
+    if (result == OFFER_INVALID) return @Invalid;
+    return OfferError(result);
 }
 
 #pragma code_seg()
@@ -722,12 +704,12 @@ static void _pascal Controls(word ready)
 #include "package.h"
 #pragma code_seg()
 
-static FileHandle _pascal DownloadPackage(word part, Offer *offerP, char *nameP)
+static FileHandle _pascal DownloadPackage(word part, const Package *packageP, char *nameP)
 {
     FileHandle fileH;
 
     ShowStatus(part == GEOS_PART ? @Getting : @GettingBox);
-    fileH = Download(offerP->url, TRUE, nameP);
+    fileH = Download(packageP->url, TRUE, nameP);
     if (fileH) {
         phaseStart += phaseWidth;
         SetProgress(phaseStart);
@@ -737,18 +719,20 @@ static FileHandle _pascal DownloadPackage(word part, Offer *offerP, char *nameP)
     return fileH;
 }
 
-static Boolean _pascal Prepare(word part, Offer *offerP, FileHandle fileH)
+static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fileH)
 {
     MemHandle zipH = 0;
     const char *stageP;
     Boolean ok = FALSE;
+    optr error;
+    OfferResult result = OFFER_OK;
 
     stageP = part == GEOS_PART ? "FREEGEOS\\" STAGE : "BASEBOX\\" STAGE;
     ShowStatus(part == GEOS_PART ? @Preparing : @PreparingBox);
     if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
         !UnzInitUnzDesc(fileH, &zipH) && zipH) {
         if (!FileCreateDir(stageP)) {
-            ok = ExtractTree(zipH, part, offerP);
+            ok = ExtractTree(zipH, part, packageP->tag, &result);
             if (!Missing(stageP) && !RemoveStage(stageP, 0)) ok = FALSE;
         }
         UnzDestroyUnzDesc(zipH);
@@ -757,7 +741,9 @@ static Boolean _pascal Prepare(word part, Offer *offerP, FileHandle fileH)
         phaseStart += phaseWidth;
         SetProgress(phaseStart);
     } else {
-        ShowStatus(part == GEOS_PART ? @BadGeo : @BadBox);
+        error = OfferError(result);
+        if (error == NullOptr) error = part == GEOS_PART ? @BadGeo : @BadBox;
+        ShowStatus(error);
     }
     return ok;
 }
@@ -774,9 +760,9 @@ static Boolean _pascal Prepare(word part, Offer *offerP, FileHandle fileH)
     MemHandle bufferH = 0;
     FileHandle geoH = 0, boxH = 0;
     char *boxNameP = (void*)0;
-    Boolean cleaned = TRUE, downloaded = TRUE;
+    Boolean cleaned = TRUE, downloaded;
 
-    if (!selected) goto finish;
+    if (!(selected & GEOS_PART)) goto finish;
     ShowStatus(NullOptr);
     Controls(FALSE);
     scripts = backups = 0;
@@ -806,23 +792,19 @@ static Boolean _pascal Prepare(word part, Offer *offerP, FileHandle fileH)
     /* Download all ZIPs before creating any version directory. The buffer
      * handle gives both requests a unique token until cleanup. */
     @call UpdateApp::MSG_EU_DOWNLOAD_MODE(bufferH);
-    if (selected & GEOS_PART) {
-        geoH = DownloadPackage(GEOS_PART, &geo, tempName);
-        downloaded = geoH != 0;
-    }
+    geoH = DownloadPackage(GEOS_PART, &offer.geo, tempName);
+    downloaded = geoH != 0;
     if (downloaded && !cancelled && (selected & BOX_PART)) {
-        boxH = DownloadPackage(BOX_PART, &box, boxNameP);
+        boxH = DownloadPackage(BOX_PART, &offer.box, boxNameP);
         downloaded = boxH != 0;
     }
     @call UpdateApp::MSG_EU_DOWNLOAD_MODE(NullHandle);
     if (cancelled || !downloaded) goto done;
 
-    if (geoH) {
-        if (!Prepare(GEOS_PART, &geo, geoH)) goto done;
-        cleaned = RemoveDownload(geoH, tempName);
-        geoH = 0;
-    }
-    if (boxH && !Prepare(BOX_PART, &box, boxH)) goto done;
+    if (!Prepare(GEOS_PART, &offer.geo, geoH)) goto done;
+    cleaned = RemoveDownload(geoH, tempName);
+    geoH = 0;
+    if (boxH && !Prepare(BOX_PART, &offer.box, boxH)) goto done;
     if (CommitUpdate(selected)) {
         SetProgress(100);
         prepared = TRUE;
@@ -861,19 +843,19 @@ finish:
 
 /***********************************************************************
  * MESSAGE: MSG_EU_CHECK
- * DESCRIPTION: Query both components independently on the process thread.
+ * DESCRIPTION: Check the distribution and its required Basebox version.
  ***********************************************************************/
 @method UpdateProcessClass, MSG_EU_CHECK, MSG_EU_INITIAL_CHECK
 {
     char *pathP = rootPath;
     optr error = NullOptr;
     Boolean canInstall, pending;
+    word changed = 0;
 
     ShowStatus(NullOptr);
     available = 0;
     Controls(FALSE);
     Label(@GeoServer, @Blank);
-    if (hasBox) Label(@BoxServer, @Blank);
     if (!Supported(hasBox, platform)) {
         error = @Unsupported;
         goto done;
@@ -893,23 +875,24 @@ finish:
     }
     if (!LoadHTTP()) {
         Label(@GeoServer, @Failed);
-        Label(@BoxServer, @Failed);
         goto done;
     }
-    CheckOffer(GEOS_PART, &geo, @GeoServer);
-    CheckOffer(BOX_PART, &box, @BoxServer);
+    error = CheckOffer();
     GeodeFreeLibrary(httpH);
     httpH = 0;
-    if (!canInstall && available) {
-        available = 0;
-        error = @NeedLaunch;
-    } else if (*geo.tag && !*geo.url) {
-        error = @NoPlatform;
+
+    /* Show a different tag even when the update cannot be installed. */
+    changed = UpdateParts(&offer, geoTag, hasBox ? boxTag : (void*)0);
+    if (*offer.geo.tag) ServerTag(changed);
+    else if (error == @Failed || error == @Invalid) Label(@GeoServer, error);
+    if (changed && error == NullOptr) {
+        if (canInstall) available = changed;
+        else error = @NeedLaunch;
     }
 done:
-    if (message == MSG_EU_CHECK && error != NullOptr) ShowStatus(error);
+    if (error != NullOptr && (!silent || changed)) ShowStatus(error);
     if (silent) {
-        if (!available) {
+        if (!changed) {
             @send, forceQueue application::MSG_META_QUIT();
             return;
         }

@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -51,7 +52,6 @@ def build(work):
         shutil.copyfile(REPO / APP / name, work / APP / name)
     src = (REPO / APP / 'ensupd.goc').read_bytes()
     (work / APP / 'ensupd.goc').write_bytes(
-        b'#define ENSUPD_TEST_FIXTURES 1\n'
         b'#define ENSUPD_ORIGIN "' + ORIGIN.encode() + b'"\n' + src)
     for name in ['Makefile', 'dependencies.mk']:
         shutil.copyfile(REPO / 'Installed' / APP / name, obj / name)
@@ -98,24 +98,26 @@ def local_trust(data, ca):
     end = data.index(b'\0', start)
     if end - start != 0x3af28 or data[start:end].count(b'BEGIN CERTIFICATE') != 154:
         raise ValueError('Unexpected Basebox certificate bundle')
-    return data[:start] + ca.ljust(end - start, b'\n') + data[end:]
+    # Remove the descriptive text to make room for the test issuer.
+    roots = re.findall(b'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',
+                       data[start:end], re.S)
+    bundle = ca + b'\n'.join(roots) + b'\n'
+    if len(roots) != 154 or len(bundle) > end - start:
+        raise ValueError('Cannot retain the public roots')
+    return data[:start] + bundle.ljust(end - start, b'\n') + data[end:]
 
 
-def fixture(source, kind, number, ca):
+def fixture(source, kind, tag, ca):
     box = kind == 'BB'
-    folder = ('BBX' if box else 'GEOS') + str(number)
-    if box and number == 3:
-        folder = 'beta-2.2'
-    tag = '6.0-beta1' if not box and number == 3 else folder
     name = tag + ('.zip' if box else f'-{kind}-pm32.zip')
     component = 'BASEBOX' if box else 'FREEGEOS'
-    prefix = f'ENSEMBLE/{component}/{folder}/'
+    prefix = f'ENSEMBLE/{component}/{tag}/'
     with zipfile.ZipFile(ZIPS / name, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as out:
         for entry in source.infolist():
-            path = entry.filename.replace('202BETA1' if box else '600BETA1', folder)
+            path = entry.filename.replace('202BETA1' if box else '600BETA1', tag)
             data = source.read(entry)
             if path == 'ENSEMBLE/SETUP.BAT':
-                data = data.replace(b'600beta1', folder.encode())
+                data = data.replace(b'600beta1', tag.encode())
             elif path == prefix + 'BOOT/NET.INI':
                 meta = f'[system]\r\nversionTag = {tag}\r\nlanguageTag = {kind}\r\nplatform = pm32\r\n'
                 data = data.replace(b'[system]\r\n', meta.encode(), 1)
@@ -131,7 +133,7 @@ def fixture(source, kind, number, ca):
         if box:
             for ext in ['sh', 'cmd']:
                 script = 'ensemble-run.' + ext
-                data = (PACK / 'templ' / script).read_bytes().replace(b'{{BASEBOX_BUILD}}', folder.encode())
+                data = (PACK / 'templ' / script).read_bytes().replace(b'{{BASEBOX_BUILD}}', tag.encode())
                 target = zipfile.ZipInfo('ENSEMBLE/BASEBOX/' + script)
                 target.external_attr = (0o100755 if ext == 'sh' else 0o100644) << 16
                 out.writestr(target, data.replace(b'{{WINDOWS_BASEBOX_EXE}}', b'basebox.exe'))
@@ -184,11 +186,12 @@ def main():
         ca = certificates(work)
         for kind, path in sources.items():
             with zipfile.ZipFile(path) as source:
-                for number in [1, 2, 3]:
-                    fixture(source, kind, number, ca)
+                tags = ['202', 'BLD573'] if kind == 'BB' else ['600', '600BETA1', 'BLD1765']
+                for tag in tags:
+                    fixture(source, kind, tag, ca)
         shutil.copyfile(REPO / APP / 'Test/serve.py', SERVER / 'serve.py')
-        env = dict(os.environ, GEOS_ZIP_URL=(ZIPS / 'GEOS1-EN-pm32.zip').as_uri(),
-                   BASEBOX_ZIP_URL=(ZIPS / 'BBX1.zip').as_uri(), BASEBOX_RELEASE_TAG='BBX1',
+        env = dict(os.environ, GEOS_ZIP_URL=(ZIPS / '600-EN-pm32.zip').as_uri(),
+                   BASEBOX_ZIP_URL=(ZIPS / '202.zip').as_uri(),
                    OUTPUT_DIR=str(work / 'Package'), DELETE_STAGED_ENSEMBLE_DIRS='no',
                    BUILD_OPTIONAL_VARIANTS='no', TEMPLATE_DIR=str(PACK / 'templ'))
         subprocess.run([PACK / 'pack-ensemble.sh'], cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)

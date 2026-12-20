@@ -535,12 +535,6 @@ if ($RealInfo{nightlymake} eq "y") {
 #
 # Add the custom gbuild arguments user wants to pass to gbuild
 #
-# Keep the release identifier separate from the DOS directory name.
-my $release = $ENV{GEOS_RELEASE_TAG} // "";
-if ($release !~ /\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/ || $release =~ /\.\z|^NO-TAG$/i) {
-    warn "Missing or invalid GEOS_RELEASE_TAG. Using NO-TAG.\n";
-    $release = "NO-TAG";
-}
 my $language = $RealInfo{language};
 my $platform = $ENV{TARGET_PLATFORM} || "pm32";
 my $distribution = $ENV{versionTag} // $ENV{VERSIONTAG};
@@ -555,7 +549,6 @@ if ($RealInfo{targetfile} eq "fg.build" && defined $distribution &&
      $distribution =~ /\A(?:CON|NUL|PRN|AUX|COM[0-9]|LPT[0-9])(?:\.|\z)/i)) {
     die "Invalid DOS distribution directory: $distribution\n";
 }
-$ENV{ENS_RELEASE} = $release;
 AddGbuildArg("updatelang", lc($language) eq "german" ? "DE" : "EN");
 AddGbuildArg("updateplatform", $platform);
 $GbuildArgs .= join(" ", @ARGV);

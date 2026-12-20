@@ -146,6 +146,7 @@ sub SetVars {
 
     # Use the distribution tag as the build number in VERSION.TXT.
     $var{buildnumber} = &ResolveEnvar("versionTag");
+    $var{updatetag} = uc($var{buildnumber});
     $var{buildnumber} =~ s/^BLD//i;
 
     @sourcedirs=split(' ', "$var{sourcedirs}");

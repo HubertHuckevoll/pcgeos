@@ -10,7 +10,6 @@
 #define MARKER "UPDATE.TXT"
 
 static char *ioP;
-static char distribution[TAG_SIZE];
 static PathName entryName, stagePath, oldPath;
 static word scripts, backups;
 static dword extracted, extractTotal;
@@ -186,18 +185,18 @@ static Script files[] = {
     {BOX_PART, "BASEBOX\\ensemble-run.cmd", "EUC.NEW", "EUC.BAK"}
 };
 
-static Boolean _pascal ScriptMatches(word index)
+static Boolean _pascal ScriptMatches(word index, const char *tagP)
 {
     char *lineP, *endP;
     char expected[96];
 
     if (!ReadPrefix(files[index].stageP)) return FALSE;
     if (!index) {
-        sprintf(expected, "call freegeos\\%s\\gsetup", distribution);
+        sprintf(expected, "call freegeos\\%s\\gsetup", tagP);
     } else if (index == 1) {
-        sprintf(expected, "BASEBOX_BUILD=\"${BASEBOX_BUILD:-%s}\"", distribution);
+        sprintf(expected, "BASEBOX_BUILD=\"${BASEBOX_BUILD:-%s}\"", tagP);
     } else {
-        sprintf(expected, "if not defined BASEBOX_BUILD set \"BASEBOX_BUILD=%s\"", distribution);
+        sprintf(expected, "if not defined BASEBOX_BUILD set \"BASEBOX_BUILD=%s\"", tagP);
     }
     lineP = ioP;
     while ((endP = strchr(lineP, '\n')) != 0) {
@@ -234,7 +233,8 @@ static word _pascal RequiredFile(const char *p, word part)
  * DESCRIPTION: Check the package layout and CRCs in a new directory.
  *              Do not change any file in a retained version.
  ***********************************************************************/
-static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
+static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
+                                   OfferResult *resultP)
 {
     unz_global_info info;
     unz_file_info item;
@@ -258,7 +258,11 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
         extractTotal += item.uncompressed_size;
     }
     if (!extractTotal || UnzGoToFirstFile(zipH)) return FALSE;
-    *distribution = 0;
+    sprintf(oldPath, "%s\\%s", baseP, tagP);
+    reuse = !Missing(oldPath);
+    if (reuse && (FileGetPathExtAttributes(oldPath, FEA_NAME, actual,
+                  sizeof(actual)) || strcmp(actual, tagP))) return FALSE;
+
     prefix = strlen(baseP);
     for (i = 0; i < info.number_entry; i++) {
         if (i && UnzGoToNextFile(zipH)) return FALSE;
@@ -307,22 +311,14 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
         p += prefix + 1;
         endP = strchr(p, '\\');
         if (endP) *endP++ = 0;
-        if (!*distribution) {
-            if (part == GEOS_PART ? !DosName(p) : strcmp(p, offerP->tag)) return FALSE;
-            strcpy(distribution, p);
-            sprintf(oldPath, "%s\\%s", baseP, p);
-            reuse = !Missing(oldPath);
-            if (reuse && (FileGetPathExtAttributes(oldPath, FEA_NAME, actual,
-                          sizeof(actual)) || strcmp(actual, p))) return FALSE;
-        }
-        if (strcmp(p, distribution)) return FALSE;
+        if (strcmp(p, tagP)) return FALSE;
         if (!endP) {
             if (!dir || (directories & 4)) return FALSE;
             directories |= 4;
             continue;
         }
         sprintf(stagePath, "%s\\" STAGE "\\%s", baseP, endP);
-        sprintf(oldPath, "%s\\%s\\%s", baseP, distribution, endP);
+        sprintf(oldPath, "%s\\%s\\%s", baseP, tagP, endP);
         if (dir) {
             if (FileCreateDir(stagePath)) return FALSE;
             if (reuse && ((FileGetAttributes(oldPath) & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
@@ -334,17 +330,18 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, Offer *offerP)
         }
     }
     if (part == GEOS_PART) {
-        if (found != 255 || !(scripts & 1) || !ScriptMatches(0)) return FALSE;
-        sprintf(oldPath, "FREEGEOS\\%s\\BOOT\\NET.INI", reuse ? distribution : STAGE);
-        if (!ReadPrefix(oldPath) || !Metadata(ioP, offerP->tag, language, platform))
-            return FALSE;
+        if (found != 255 || !(scripts & 1) || !ScriptMatches(0, tagP)) return FALSE;
+        sprintf(oldPath, "FREEGEOS\\%s\\BOOT\\NET.INI", reuse ? tagP : STAGE);
+        if (!ReadPrefix(oldPath)) return FALSE;
+        *resultP = Metadata(ioP, tagP, language, platform);
+        if (*resultP != OFFER_OK) return FALSE;
     } else if (found != 15 || (scripts & 6) != 6 ||
-               !ScriptMatches(1) || !ScriptMatches(2)) return FALSE;
+               !ScriptMatches(1, tagP) || !ScriptMatches(2, tagP)) return FALSE;
 
     if (extracted != extractTotal) return FALSE;
     if (reuse) return TRUE;
     sprintf(stagePath, "%s\\" STAGE, baseP);
-    return !FileRename(stagePath, distribution);
+    return !FileRename(stagePath, tagP);
 }
 
 static Boolean _pascal CopyScript(const char *fromP, const char *toP, Boolean backup)

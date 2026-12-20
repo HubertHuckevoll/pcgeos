@@ -1,13 +1,21 @@
-/* Release identifiers consist of URL-unreserved ASCII characters. */
+/* Leave one extra byte to detect a truncated DOS environment value. */
 #define TAG_SIZE 34
 #define URL_SIZE 1024
 #define GEOS_PART 1
 #define BOX_PART 2
 
+typedef enum {
+    OFFER_INVALID, OFFER_OK, NO_PLATFORM, WRONG_PLATFORM, WRONG_LANGUAGE,
+    NO_CHANNEL, NO_LANGUAGE, BAD_DEPENDENCY
+} OfferResult;
+
 typedef struct {
-    char local[TAG_SIZE];
     char tag[TAG_SIZE];
     char url[URL_SIZE];
+} Package;
+
+typedef struct {
+    Package geo, box;
 } Offer;
 
 static int _pascal AlphaNum(char c)
@@ -43,100 +51,26 @@ static int _pascal Device(const char *nameP)
            !strcmp(base, "PRN") || !strcmp(base, "NUL");
 }
 
+static int _pascal DosName(const char *p)
+{
+    const char *dotP = strchr(p, '.');
+
+    if (!AlphaNum(*p) || Device(p)) return 0;
+    if (!dotP) return strlen(p) <= 8;
+    return dotP - p <= 8 && dotP[1] && strlen(dotP + 1) <= 3 &&
+           !strchr(dotP + 1, '.');
+}
+
 static int _pascal ValidTag(const char *tagP, word part)
 {
     word i;
 
-    if (!AlphaNum(*tagP) || SameName(tagP, "NO-TAG")) return 0;
+    if (!AlphaNum(*tagP)) return 0;
     for (i = 0; tagP[i]; i++) {
         if (i >= 32 || (!AlphaNum(tagP[i]) && !strchr("._-", tagP[i]))) return 0;
     }
     if (tagP[i-1] == '.') return 0;
-    if (part != BOX_PART) return 1;
-    if (Device(tagP)) return 0;
-    if (i > 3 && toupper(tagP[0]) == 'B' && toupper(tagP[1]) == 'L' &&
-        toupper(tagP[2]) == 'D') {
-        for (i = 3; tagP[i]; i++) {
-            if (tagP[i] < '0' || tagP[i] > '9') return 1;
-        }
-        return 0;
-    }
-    return 1;
-}
-
-/* A final release follows all prereleases of the same version. */
-static int _pascal ReleaseStage(const char *tagP)
-{
-    char name[6];
-    word n = 0;
-
-    if (!*tagP) return 4;
-    if (*tagP == '-') tagP++;
-    while (isalpha(*tagP) && n < sizeof(name) - 1) {
-        name[n++] = (char)toupper(*tagP++);
-    }
-    if (*tagP && !isdigit(*tagP) && *tagP != '.' && *tagP != '-') return 0;
-    name[n] = 0;
-    if (!strcmp(name, "ALPHA")) return 1;
-    if (!strcmp(name, "BETA")) return 2;
-    if (!strcmp(name, "RC")) return 3;
-    return 0;
-}
-
-#ifdef ENSUPD_TEST_FIXTURES
-/* Test/serve.py gives the third fixture a different tag format.
- * Use its sequence number only for comparison with the first two. */
-static const char *_pascal FixtureTag(const char *tagP, const char *otherP)
-{
-    if (!strcmp(tagP, "6.0-beta1") &&
-        (!strcmp(otherP, "GEOS1") || !strcmp(otherP, "GEOS2"))) return "GEOS3";
-    if (!strcmp(tagP, "beta-2.2") &&
-        (!strcmp(otherP, "BBX1") || !strcmp(otherP, "BBX2"))) return "BBX3";
-    return tagP;
-}
-#endif
-
-/* Return zero for equal tags or when the tags have no known order.
- * Compare digit counts first. A tag number can exceed 32 bits. */
-static int _pascal CompareTags(const char *aP, const char *bP)
-{
-    const char *startAP, *startBP;
-    int result, stageA, stageB;
-
-#ifdef ENSUPD_TEST_FIXTURES
-    aP = FixtureTag(aP, bP);
-    bP = FixtureTag(bP, aP);
-#endif
-
-    for (;;) {
-        /* Only compare numbers that follow the same tag prefix. */
-        while (*aP && !isdigit(*aP) && toupper(*aP) == toupper(*bP)) {
-            aP++;
-            bP++;
-        }
-        if (!isdigit(*aP) || !isdigit(*bP)) return 0;
-
-        for (;;) {
-            while (*aP == '0') aP++;
-            while (*bP == '0') bP++;
-            startAP = aP;
-            startBP = bP;
-            while (isdigit(*aP)) aP++;
-            while (isdigit(*bP)) bP++;
-            result = (int)(aP - startAP) - (int)(bP - startBP);
-            if (result) return result;
-            result = strncmp(startAP, startBP, aP - startAP);
-            if (result) return result;
-
-            /* Missing trailing version fields have the value zero. */
-            if (*aP != '.' && *bP != '.') break;
-            if (*aP == '.') aP++;
-            if (*bP == '.') bP++;
-        }
-        stageA = ReleaseStage(aP);
-        stageB = ReleaseStage(bP);
-        if (stageA && stageB && stageA != stageB) return stageA - stageB;
-    }
+    return part == GEOS_PART ? DosName(tagP) : !Device(tagP);
 }
 
 static int _pascal Https(const char *urlP)
@@ -191,75 +125,94 @@ static char *_pascal JsonString(char **nextP)
     return startP;
 }
 
-static int _pascal ParseOffer(char *p, const char *channelP, word part, Offer *offerP)
+/* Only PC/GEOS can start an update. A null box tag means native DOS. */
+static word _pascal UpdateParts(const Offer *offerP, const char *geoP,
+                                const char *boxP)
 {
-    char *keyP, *valueP, *tagP = (void*)0, *urlP = (void*)0;
-    word seen = 0, bit;
+    if (!*offerP->geo.tag || !strcmp(offerP->geo.tag, geoP)) return 0;
+    if (boxP && strcmp(offerP->box.tag, boxP)) return GEOS_PART | BOX_PART;
+    return GEOS_PART;
+}
 
-    *offerP->tag = *offerP->url = 0;
+/* Parse one flat response. Skip build numbers without a 16-bit conversion. */
+static OfferResult _pascal ParseOffer(char *p, const char *langP,
+                                      const char *boxP, Offer *offerP)
+{
+    enum { TAG = 1, URL = 2, LANG = 4, PLATFORM = 8, BOX_TAG = 16,
+           BOX_URL = 32, ERROR_FIELD = 64, BUILD = 128, BOX_BUILD = 256 };
+    char *keyP, *valueP, *tagP = (void*)0, *urlP = (void*)0;
+    char *boxTagP = (void*)0, *boxUrlP = (void*)0;
+    word seen = 0, bit;
+    int wrongPlatform = 0, wrongLanguage = 0, unavailable = 0;
+
+    *offerP->geo.tag = *offerP->geo.url = 0;
+    *offerP->box.tag = *offerP->box.url = 0;
     p = SkipSpace(p);
-    if (*p++ != '{') return 0;
+    if (*p++ != '{') return OFFER_INVALID;
     for (;;) {
         keyP = JsonString(&p);
-        if (!keyP || *p++ != ':') return 0;
-        valueP = JsonString(&p);
-        if (!valueP) return 0;
+        if (!keyP || *p++ != ':') return OFFER_INVALID;
+        p = SkipSpace(p);
         bit = 0;
-        if (!strcmp(keyP, "channel")) {
-            if (strcmp(valueP, channelP)) return 0;
-            bit = 1;
-        } else if (!strcmp(keyP, "versionTag")) {
-            if (!ValidTag(valueP, part)) return 0;
-            tagP = valueP;
-            bit = 2;
-        } else if (!strcmp(keyP, "url")) {
-            if (!Https(valueP)) return 0;
-            urlP = valueP;
-            bit = 4;
-        } else if (!strcmp(keyP, "hash")) {
-            bit = 8;
-        } else if (!strcmp(keyP, "platform")) {
-            if (part != GEOS_PART || strcmp(valueP, "pm32")) return 0;
-            bit = 16;
+        if (!strcmp(keyP, "buildNo")) bit = BUILD;
+        else if (!strcmp(keyP, "buildNoBasebox")) bit = BOX_BUILD;
+        if (bit) {
+            if (*p < '0' || *p > '9') return OFFER_INVALID;
+            if (*p == '0') p++;
+            else while (*p >= '0' && *p <= '9') p++;
+            p = SkipSpace(p);
+        } else {
+            valueP = JsonString(&p);
+            if (!valueP) return OFFER_INVALID;
+            if (!strcmp(keyP, "versionTag")) {
+                tagP = valueP;
+                bit = TAG;
+            } else if (!strcmp(keyP, "url")) {
+                urlP = valueP;
+                bit = URL;
+            } else if (!strcmp(keyP, "language")) {
+                wrongLanguage = !SameName(valueP, *langP ? langP : "EN");
+                bit = LANG;
+            } else if (!strcmp(keyP, "platform")) {
+                wrongPlatform = strcmp(valueP, "pm32");
+                bit = PLATFORM;
+            } else if (!strcmp(keyP, "versionTagBasebox")) {
+                boxTagP = valueP;
+                bit = BOX_TAG;
+            } else if (!strcmp(keyP, "urlBasebox")) {
+                boxUrlP = valueP;
+                bit = BOX_URL;
+            } else if (!strcmp(keyP, "error")) {
+                unavailable = !strcmp(valueP, "unknown channel or language");
+                bit = ERROR_FIELD;
+            }
         }
-        if (seen & bit) return 0;
+        if (seen & bit) return OFFER_INVALID;
         seen |= bit;
         if (*p == '}') break;
-        if (*p++ != ',') return 0;
+        if (*p++ != ',') return OFFER_INVALID;
     }
-    if (*SkipSpace(p + 1) || (seen & 15) != 15) return 0;
-    strcpy(offerP->tag, tagP);
-    /* A missing platform permits display only. Do not retain a download URL. */
-    if (part == GEOS_PART && !(seen & 16)) return 0;
-    strcpy(offerP->url, urlP);
-    return 1;
-}
+    if (*SkipSpace(p + 1)) return OFFER_INVALID;
+    if (seen & ERROR_FIELD) return unavailable ? NO_CHANNEL : OFFER_INVALID;
+    if (!tagP || !ValidTag(tagP, GEOS_PART)) return OFFER_INVALID;
 
-static int _pascal DosName(const char *p)
-{
-    const char *dotP = strchr(p, '.');
-
-    if (!AlphaNum(*p) || Device(p)) return 0;
-    if (!dotP) return strlen(p) <= 8;
-    return dotP - p <= 8 && dotP[1] && strlen(dotP + 1) <= 3 &&
-           !strchr(dotP + 1, '.');
-}
-
-/* GSetup writes FREEGEOS\\<distribution>\\BOOT in GFS.INI. */
-static int _pascal BuildLabel(char *pathP)
-{
-    char *dirP, *endP;
-
-    dirP = strchr(pathP, '\\');
-    if (!dirP) return 0;
-    *dirP++ = 0;
-    endP = strchr(dirP, '\\');
-    if (!endP || !SameName(pathP, "FREEGEOS") || !SameName(endP + 1, "BOOT")) return 0;
-    *endP = 0;
-    if (!DosName(dirP) || !ValidTag(dirP, GEOS_PART)) return 0;
-    memmove(pathP, dirP, strlen(dirP) + 1);
-    strcat(pathP, " (NO-TAG)");
-    return 1;
+    /* Keep a valid tag visible even if installation is blocked. */
+    strcpy(offerP->geo.tag, tagP);
+    if (!(seen & PLATFORM)) return NO_PLATFORM;
+    if (wrongPlatform) return WRONG_PLATFORM;
+    if (!(seen & LANG)) return NO_LANGUAGE;
+    if (wrongLanguage) return WRONG_LANGUAGE;
+    if (!urlP || !Https(urlP)) return OFFER_INVALID;
+    if (boxP) {
+        if (!boxTagP || !ValidTag(boxTagP, BOX_PART)) return BAD_DEPENDENCY;
+        if (strcmp(boxTagP, boxP)) {
+            if (!boxUrlP || !Https(boxUrlP)) return BAD_DEPENDENCY;
+            strcpy(offerP->box.url, boxUrlP);
+        }
+        strcpy(offerP->box.tag, boxTagP);
+    }
+    strcpy(offerP->geo.url, urlP);
+    return OFFER_OK;
 }
 
 /* Check the exact components before converting ZIP separators to GEOS. */
@@ -315,11 +268,12 @@ static char *_pascal Trim(char *p)
 }
 
 /* Read the candidate's system section without consulting the active INI. */
-static int _pascal Metadata(char *p, const char *tagP, const char *langP,
+static OfferResult _pascal Metadata(char *p, const char *tagP, const char *langP,
                             const char *platformP)
 {
     char *nextP, *valueP;
     word seen = 0, bit, systemSection = 0;
+    OfferResult result = OFFER_OK;
 
     while (*p) {
         nextP = strchr(p, '\n');
@@ -335,21 +289,24 @@ static int _pascal Metadata(char *p, const char *tagP, const char *langP,
             valueP = Trim(valueP);
             bit = 0;
             if (SameName(p, "versionTag")) {
-                if (strcmp(valueP, tagP)) return 0;
+                if (strcmp(valueP, tagP)) return OFFER_INVALID;
                 bit = 1;
             } else if (SameName(p, "languageTag")) {
-                if (strcmp(valueP, *langP ? langP : "EN")) return 0;
+                if (strcmp(valueP, *langP ? langP : "EN")) result = WRONG_LANGUAGE;
                 bit = 2;
             } else if (SameName(p, "platform")) {
-                if (strcmp(valueP, platformP)) return 0;
+                if (strcmp(valueP, platformP)) result = WRONG_PLATFORM;
                 bit = 4;
             }
-            if (seen & bit) return 0;
+            if (seen & bit) return OFFER_INVALID;
             seen |= bit;
         }
         p = nextP;
     }
-    return seen == 7;
+    if (!(seen & 1)) return OFFER_INVALID;
+    if (!(seen & 4)) return NO_PLATFORM;
+    if (!(seen & 2)) return NO_LANGUAGE;
+    return result;
 }
 
 static int _pascal Supported(int hasBox, const char *platformP)
@@ -357,23 +314,20 @@ static int _pascal Supported(int hasBox, const char *platformP)
     return hasBox && !strcmp(platformP, "pm32");
 }
 
-static int _pascal BuildRequest(char *urlP, const char *originP, word part,
+static int _pascal BuildRequest(char *urlP, const char *originP,
                                 const char *channelP, const char *langP,
                                 const char *platformP, const char *localP)
 {
     if (strlen(originP) + 160 > URL_SIZE) return 0;
     strcpy(urlP, originP);
-    strcat(urlP, part == GEOS_PART ? "/pcgeos" : "/pcgeos-basebox");
-    strcat(urlP, "/update/latest?channel=");
+    strcat(urlP, "/pcgeos/update/latest?channel=");
     strcat(urlP, channelP);
-    if (part == GEOS_PART) {
-        if (*langP) {
-            strcat(urlP, "&language=");
-            strcat(urlP, langP);
-        }
-        strcat(urlP, "&platform=");
-        strcat(urlP, platformP);
+    if (*langP) {
+        strcat(urlP, "&language=");
+        strcat(urlP, langP);
     }
+    strcat(urlP, "&platform=");
+    strcat(urlP, platformP);
     if (*localP) {
         /* ValidTag permits only URL-unreserved bytes. */
         strcat(urlP, "&versionTag=");
