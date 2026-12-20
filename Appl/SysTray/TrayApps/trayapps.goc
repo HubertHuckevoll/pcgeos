@@ -30,6 +30,7 @@ class & message definitions
 @class  TrayAppsInteractionClass, GenInteractionClass;
     @instance Boolean TAII_doingQT = FALSE;
     @instance Boolean TAII_isEmpty = FALSE;
+    @instance Boolean TAII_tracking = FALSE;
     @message void MSG_INIT_APP_TRIGGERS(MemHandle trayFilesHan, word trayFilesCount);
     @message void MSG_REMOVE_ALL_APP_TRIGGERS();
 @endc
@@ -673,6 +674,10 @@ add / remove / re-add our app launching triggers
     {
         pself = ObjDerefGen(oself);
         pself->TAII_isEmpty = FALSE;
+        if (pself->TAII_tracking && !pself->TAII_doingQT) {
+            pself->TAII_tracking = FALSE;
+            @call oself::MSG_VIS_RELEASE_MOUSE();
+        }
         @call oself::MSG_META_DELETE_VAR_DATA(ATTR_GEN_FOCUS_HELP);
 
         MemLock(HandleOf(@TrayAppsFolderName));
@@ -984,11 +989,15 @@ TrayAppsAcceptDrop(void)
 }
 
 static void _pascal
-TrayAppsEndQT(optr oself)
+TrayAppsStopTracking(optr oself)
 {
     TrayAppsInteractionInstance *pself = ObjDerefGen(oself);
 
+    pself->TAII_tracking = FALSE;
     pself->TAII_doingQT = FALSE;
+    if (pself->TAII_isEmpty) {
+        @call oself::MSG_VIS_INVALIDATE();
+    }
     @call oself::MSG_VIS_RELEASE_MOUSE();
 }
 
@@ -996,8 +1005,8 @@ TrayAppsEndQT(optr oself)
  *
  * MESSAGE:     MSG_META_PTR
  *
- * DESCRIPTION: Track quick-transfer pointer movement over the tray
- *              interaction and update quick-transfer cursor feedback.
+ * DESCRIPTION: Show the empty target under the pointer and update
+ *              the cursor during a quick transfer.
  *
  * PARAMETERS:
  *              void (MouseReturnParams *retVal,
@@ -1018,32 +1027,37 @@ TrayAppsEndQT(optr oself)
 @method TrayAppsInteractionClass, MSG_META_PTR
 {
     UIFunctionsActive uifa;
+    Boolean doingQT;
 
     uifa = GET_UI_FUNCTIONS_ACTIVE(inputState);
-    if ((uifa & UIFA_MOVE_COPY) && ClipboardGetQuickTransferStatus())
-    {
-        if (!(uifa & UIFA_IN))
-        {
-            if (pself->TAII_doingQT)
-            {
-                TrayAppsEndQT(oself);
-                ClipboardSetQuickTransferFeedback(CQTF_CLEAR, uifa);
-                retVal->flags = MRF_REPLAY;
-            }
-            else
-            {
-                @callsuper();
-            }
-            return;
-        }
+    doingQT = (uifa & UIFA_MOVE_COPY) && ClipboardGetQuickTransferStatus();
 
-        if (!pself->TAII_doingQT)
-        {
-            @call self::MSG_VIS_GRAB_MOUSE();
-            pself = ObjDerefGen(oself);
-            pself->TAII_doingQT = TRUE;
-        }
+    if (pself->TAII_doingQT && (!doingQT || !(uifa & UIFA_IN))) {
+        ClipboardSetQuickTransferFeedback(CQTF_CLEAR, uifa);
+    }
 
+    if (!(uifa & UIFA_IN) || (!pself->TAII_isEmpty && !doingQT)) {
+        if (pself->TAII_tracking) {
+            TrayAppsStopTracking(oself);
+            retVal->flags = MRF_REPLAY;
+        } else {
+            @callsuper();
+        }
+        return;
+    }
+
+    /* Keep the grab until the pointer leaves, even if a drag ends here. */
+    pself->TAII_doingQT = doingQT;
+    if (!pself->TAII_tracking) {
+        pself->TAII_tracking = TRUE;
+        @call self::MSG_VIS_GRAB_MOUSE();
+        pself = ObjDerefGen(oself);
+        if (pself->TAII_isEmpty) {
+            @call self::MSG_VIS_INVALIDATE();
+        }
+    }
+
+    if (doingQT) {
         /*
          * Update feedback on every MSG_META_PTR so a late CQTF_CLEAR from
          * the source window cannot leave the forbidden cursor active.
@@ -1052,15 +1066,8 @@ TrayAppsEndQT(optr oself)
             TrayAppsCheckPastable(),
             uifa & ~UIFA_MOVE);
         retVal->flags = MRF_PROCESSED;
-    }
-    else
-    {
-        if (pself->TAII_doingQT)
-        {
-            TrayAppsEndQT(oself);
-            ClipboardSetQuickTransferFeedback(CQTF_CLEAR, 0);
-        }
-        @callsuper();
+    } else {
+        retVal->flags = MRF_PROCESSED | MRF_CLEAR_POINTER_IMAGE;
     }
 }
 
@@ -1086,10 +1093,11 @@ TrayAppsEndQT(optr oself)
  ***********************************************************************/
 @method TrayAppsInteractionClass, MSG_META_CONTENT_LEAVE
 {
-    if (pself->TAII_doingQT)
-    {
-        TrayAppsEndQT(oself);
+    if (pself->TAII_doingQT) {
         ClipboardSetQuickTransferFeedback(CQTF_CLEAR, 0);
+    }
+    if (pself->TAII_tracking) {
+        TrayAppsStopTracking(oself);
     }
     @callsuper();
 }
@@ -1119,7 +1127,11 @@ TrayAppsEndQT(optr oself)
  ***********************************************************************/
 @method TrayAppsInteractionClass, MSG_META_END_MOVE_COPY
 {
-    TrayAppsEndQT(oself);
+    if (pself->TAII_isEmpty) {
+        pself->TAII_doingQT = FALSE;
+    } else {
+        TrayAppsStopTracking(oself);
+    }
     ClipboardEndQuickTransfer(TrayAppsAcceptDrop());
     retVal->flags = MRF_PROCESSED;
 }
@@ -1188,7 +1200,7 @@ TrayAppsEndQT(optr oself)
     @callsuper();
 
     pself = ObjDerefGen(oself);
-    if (!pself->TAII_isEmpty)
+    if (!pself->TAII_isEmpty || !pself->TAII_tracking)
     {
         return;
     }
