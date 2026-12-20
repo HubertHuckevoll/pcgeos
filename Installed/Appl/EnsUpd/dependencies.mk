@@ -28,6 +28,6 @@ ensupd.eobj: geos.h heap.h geode.h resource.h ec.h object.h lmem.h \
                 parallDr.h hugearr.h fileEnum.h Ansi/string.h \
                 Ansi/stdio.h initfile.h hostif.h library.h htmldrv.h \
                 product.h math.h htmlfstr.h awatcher.h htmlprog.h unzip.h \
-                zlib.h zconf.h contract.h package.h
+                zlib.h zconf.h package.h
 
 ensupdEC.geo ensupd.geo : geos.ldf ui.ldf ansic.ldf hostif.ldf minizip.ldf 

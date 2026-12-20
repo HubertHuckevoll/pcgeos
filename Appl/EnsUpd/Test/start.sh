@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 root=$PWD
-unit=ensupd-staging
+unit=ensupd-startup
 origin=https://localhost:8443
 case "${1:-}" in
     --stop) exec systemctl --user stop "$unit.service" ;;
@@ -16,7 +16,7 @@ if ! systemctl --user is-active --quiet "$unit.service"; then
         --property="StandardOutput=append:$root/Server/requests.log" \
         --property="StandardError=inherit" \
         /usr/bin/python3 -I "$root/Server/serve.py" "$origin" \
-        "$root/Server/localhost.pem" "$HOME/.local/share/EnsUpdTest/localhost.key"
+        "$root/Server/localhost.pem" "$HOME/.local/share/EnsUpdStartup/localhost.key"
 fi
 curl --noproxy '*' --cacert Server/ca.pem --fail --silent \
     --retry 3 --retry-connrefused --max-time 5 \

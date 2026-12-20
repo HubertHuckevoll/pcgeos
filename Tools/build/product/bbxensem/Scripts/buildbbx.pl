@@ -1407,16 +1407,14 @@ sub ResolveFreeGEOSVersionDir {
     }
     closedir( FREEGEOS_DIR );
 
-    @candidates = sort( @candidates );
-
-    if ( $#candidates >= 0 ) {
+    if ( @candidates == 1 ) {
         $versionDir = $candidates[0];
         print "[Resolved FreeGEOS version directory: $versionDir]\n";
         return $versionDir;
     }
 
     die "\nERROR: Cannot resolve FreeGEOS version directory.\n" .
-    "Expected at least one directory under:\n" .
+    "Expected one directory under:\n" .
     "  $freegeosDir\n";
 }
 
@@ -1509,7 +1507,11 @@ sub GenerateFreeGEOSSetupCopyScript {
     @dirs = sort {
 	($a =~ tr/\\//) <=> ($b =~ tr/\\//) || $a cmp $b;
     } @dirs;
-    @files = sort @files;
+    # Write the user INI last. Its presence completes the install phase.
+    @files = sort {
+        ($a =~ /^GEOS(?:EC)?\.INI$/i ? 1 : 0) <=> ($b =~ /^GEOS(?:EC)?\.INI$/i ? 1 : 0)
+            || $a cmp $b
+    } @files;
 
     print "+ generate $outputFile\n";
     open( SETUP_COPY_SCRIPT, "> $outputFile" ) ||
@@ -1522,27 +1524,25 @@ sub GenerateFreeGEOSSetupCopyScript {
     }
 
     foreach $path ( @files ) {
-        # Ignore a GFS.INI left in a reused build tree. Setup generates it.
+        # These files belong to the writable root, even in a reused build.
         next if ( $dosSourceRoot eq "SETUP\\ACTIVATE" &&
-                  uc( $path ) eq "GFS.INI" );
-	print SETUP_COPY_SCRIPT "copy %1\\$dosSourceRoot\\$path $path\r\n";
-        if ($dosSourceRoot eq "SETUP\\ACTIVATE") {
-            # GSETUP.BAT keeps the marker when GS is 2.
-            print SETUP_COPY_SCRIPT "if errorlevel 1 set GS=2\r\n";
-        }
+                  $path =~ /^(GFS\.INI|ENSEMBLE\.BAT)$/i );
+        print SETUP_COPY_SCRIPT "%1\\GSETUP.EXE /COPY %1\\$dosSourceRoot\\$path $path\r\n";
+        print SETUP_COPY_SCRIPT "if errorlevel 1 goto FAILED\r\n";
     }
 
     if ( $dosSourceRoot eq "SETUP\\ACTIVATE" ) {
         # Leave the version payload unchanged for reuse on a downgrade.
         print SETUP_COPY_SCRIPT "if not \"%BASEBOX_RELEASE_TAG%\"==\"\" echo Basebox %BASEBOX_RELEASE_TAG%>>VERSION.TXT\r\n";
-        # Keep this last so CALL returns the writer's exit code.
         $ec = ( $RealInfo{ec} eq "y" );
         foreach $path ( @ARGV ) {
             $ec = ( $1 eq "true" ) if ( $path =~ /^ec=(true|false)$/ );
         }
         $path = $ec ? "NETEC.INI" : "NET.INI";
-        print SETUP_COPY_SCRIPT "if not \"%GS%\"==\"2\" %2\\GSETUP.EXE /WRITEGFS $path\r\n";
+        print SETUP_COPY_SCRIPT "%2\\GSETUP.EXE /WRITEGFS $path\r\n";
+        print SETUP_COPY_SCRIPT "if errorlevel 1 goto FAILED\r\n";
     }
+    print SETUP_COPY_SCRIPT "set GS=1\r\n:FAILED\r\n";
 
     close( SETUP_COPY_SCRIPT );
 }

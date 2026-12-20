@@ -3,6 +3,19 @@ gsetup is a DOS executable used by the product setup flow.
 It is not a host build tool for processing PC/GEOS sources. Its build products
 live with the bbxensem product files under Tools/build/product/bbxensem/gsetup.
 
+## Startup
+
+Keep the original FREEGEOS directory. ENSEMBLE.BAT calls its
+GSETUP.EXE with /START to read [gfs] bootstrapPath or select the only
+complete distribution. It waits for the selected GSETUP.EXE before loading
+GEOS. Run FREEGEOS\\tag\\GSETUP ACTIVATE to switch manually.
+
+GSETUP.BAT receives the distribution, free drive, temporary result name
+and optional mode. COMMAND.COM can return zero after a batch error.
+Only a successful setup writes OK to the result file. GSETUP.EXE checks
+and removes it. Generated scripts use /COPY to check writes and close
+errors. ENSEMBLE.BAT owns the separate pending request UPDATE.BAT.
+
 ## GFS.INI
 
 `gsetup /WRITEGFS NET.INI` (or `NETEC.INI`) writes GFS.INI into the local

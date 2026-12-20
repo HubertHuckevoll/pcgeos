@@ -1389,10 +1389,10 @@ IF (fg) {
 		#
 		#
 		# The one file in the ensemble root that gets us started - convenience
-		# wrapper for gsetup.bat
+		# launcher for the selected distribution
 		#
 
-		TEMPLATE Tools/build/product/bbxensem/Template/SETUP.BAT
+		TEMPLATE Tools/build/product/bbxensem/Template/FreeGEOS/ENSEMBLE.BAT
 
 
 		###############################################################################
@@ -1496,9 +1496,6 @@ IF (fg) {
 						# these are only needed for the dev environment / Swat - not in the final product
 						TEMPLATE  Tools/build/product/bbxensem/Template/s.bat LOCALPC
 						TEMPLATE  Tools/build/product/bbxensem/Template/ss.bat LOCALPC
-
-						# regular launcher
-						TEMPLATE  Tools/build/product/bbxensem/Template/ENSEMBLE.BAT LOCALPC
 
 						IF (nt || fg) {
 							Loader/VGA/{dbcs}/loader{ec}.exe LOCALPC

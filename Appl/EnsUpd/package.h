@@ -6,12 +6,10 @@
 #define FFAF_RAW 0x80
 #define READ_FILE (FILE_ACCESS_R | FILE_DENY_W | FFAF_RAW)
 #define STAGE "@ENSUPD"
-#define RECORD "ENSUPD.1"
-#define MARKER "UPDATE.TXT"
+#define REQUEST "UPDATE.BAT"
 
 static char *ioP;
 static PathName entryName, stagePath, oldPath;
-static word scripts, backups;
 static dword extracted, extractTotal;
 
 static Boolean _pascal Missing(const char *pathP)
@@ -20,35 +18,29 @@ static Boolean _pascal Missing(const char *pathP)
     return ThreadGetError() == ERROR_FILE_NOT_FOUND;
 }
 
-static Boolean _pascal PutByte(const char *nameP, char value)
-{
-    FileHandle fileH = FileCreate(nameP, NEW_FILE, 0);
-    Boolean ok;
-
-    if (!fileH) return FALSE;
-    ok = FileWrite(fileH, &value, 1, FALSE) == 1 && !FileCommit(fileH, FALSE);
-    if (FileClose(fileH, FALSE)) ok = FALSE;
-    if (!ok) FileDelete(nameP);
-    return ok;
-}
-
 /* The launcher sets the working directory to the installation root.
  * Confirm that the HostFS drive and the loader refer to the same files. */
 static Boolean _pascal EnterRoot(void)
 {
     FileHandle probeH;
     char *nameP;
-    char value;
+    static const char *files[] = {
+        "ENSEMBLE.BAT", "GFS.INI", "ensemble.sh",
+        "ensemble.cmd", "basebox.conf", "BASEBOX\\basebox.launch.conf"
+    };
+    word i;
     Boolean ok;
 
     if (!HostIfDetect(HIF_API_HOSTFS) || !*rootPath ||
         !FileSetCurrentPathRaw(0, "ENSROOT:\\")) return FALSE;
-    probeH = FileOpen("ENSUPD.VER", READ_FILE);
-    if (!probeH) return FALSE;
-    ok = FileSize(probeH) == 1 && FileRead(probeH, &value, 1, FALSE) == 1 &&
-         value == '1';
-    FileClose(probeH, FALSE);
-    if (!ok) return FALSE;
+    for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        probeH = FileOpen(files[i], READ_FILE);
+        if (!probeH) return FALSE;
+        ok = FileSize(probeH) || !strcmp(files[i], "basebox.conf");
+        if (FileClose(probeH, FALSE) || !ok) return FALSE;
+    }
+    if ((FileGetAttributes("FREEGEOS") & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
+        ThreadGetError()) return FALSE;
 
     strcpy(tempName, rootPath);
     probeH = FileCreateTempFile(tempName, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
@@ -57,14 +49,14 @@ static Boolean _pascal EnterRoot(void)
     nameP = strrchr(tempName, '\\');
     if (nameP) FileGetAttributes(nameP + 1);
     if (!nameP || ThreadGetError()) ok = FALSE;
-    FileDelete(tempName);
+    if (FileDelete(tempName)) ok = FALSE;
     *tempName = 0;
     return ok;
 }
 
 static Boolean _pascal PendingUpdate(void)
 {
-    return !Missing(RECORD) || !Missing(MARKER);
+    return !Missing(REQUEST);
 }
 
 /* Only remove a new, private staging directory created in this operation.
@@ -135,8 +127,9 @@ static Boolean _pascal ExtractFile(MemHandle zipH, const char *pathP,
         if (!oldH) return FALSE;
         if (FileSize(oldH) != size) goto done;
     }
-    destH = FileCreate(pathP, NEW_FILE, 0);
-    if (!destH) goto done;
+    /* Read the root launcher for the CRC check only. */
+    destH = pathP ? FileCreate(pathP, NEW_FILE, 0) : 0;
+    if (pathP && !destH) goto done;
     if (UnzOpenCurrentFile(zipH) == UNZ_OK) {
         while (size) {
             amount = size > CHUNK ? CHUNK : (word)size;
@@ -144,16 +137,16 @@ static Boolean _pascal ExtractFile(MemHandle zipH, const char *pathP,
             if (oldH) {
                 if (FileRead(oldH, ioP + CHUNK, amount, FALSE) != amount ||
                     memcmp(ioP, ioP + CHUNK, amount)) break;
-            } else if (FileWrite(destH, ioP, amount, FALSE) != amount) break;
+            } else if (destH && FileWrite(destH, ioP, amount, FALSE) != amount) break;
             size -= amount;
             extracted += amount;
             ByteProgress(extracted, extractTotal);
         }
         ok = UnzCloseCurrentFile(zipH) == UNZ_OK && !size &&
-             !FileCommit(destH, FALSE);
+             (!destH || !FileCommit(destH, FALSE));
     }
-    if (FileClose(destH, FALSE)) ok = FALSE;
-    if (!ok) FileDelete(pathP);
+    if (destH && FileClose(destH, FALSE)) ok = FALSE;
+    if (!ok && destH) FileDelete(pathP);
 done:
     if (oldH) FileClose(oldH, FALSE);
     return ok;
@@ -172,42 +165,6 @@ static Boolean _pascal ReadPrefix(const char *nameP)
     return TRUE;
 }
 
-typedef struct {
-    word part;
-    const char *liveP;
-    const char *stageP;
-    const char *backupP;
-} Script;
-
-static Script files[] = {
-    {GEOS_PART, "SETUP.BAT", "EUG.NEW", "EUG.BAK"},
-    {BOX_PART, "BASEBOX\\ensemble-run.sh", "EUS.NEW", "EUS.BAK"},
-    {BOX_PART, "BASEBOX\\ensemble-run.cmd", "EUC.NEW", "EUC.BAK"}
-};
-
-static Boolean _pascal ScriptMatches(word index, const char *tagP)
-{
-    char *lineP, *endP;
-    char expected[96];
-
-    if (!ReadPrefix(files[index].stageP)) return FALSE;
-    if (!index) {
-        sprintf(expected, "call freegeos\\%s\\gsetup", tagP);
-    } else if (index == 1) {
-        sprintf(expected, "BASEBOX_BUILD=\"${BASEBOX_BUILD:-%s}\"", tagP);
-    } else {
-        sprintf(expected, "if not defined BASEBOX_BUILD set \"BASEBOX_BUILD=%s\"", tagP);
-    }
-    lineP = ioP;
-    while ((endP = strchr(lineP, '\n')) != 0) {
-        *endP++ = 0;
-        lineP = Trim(lineP);
-        if (index ? !strcmp(lineP, expected) : SameName(lineP, expected)) return TRUE;
-        lineP = endP;
-    }
-    return FALSE;
-}
-
 static word _pascal RequiredFile(const char *p, word part)
 {
     if (part == GEOS_PART) {
@@ -219,7 +176,12 @@ static word _pascal RequiredFile(const char *p, word part)
         if (!strcmp(p, "BOOT\\GFS.IMG")) return 32;
         if (!strcmp(p, "BOOT\\SYSTEM\\GEOS.GEO")) return 64;
         if (!strcmp(p, "SETUP\\ACTIVATE\\LOADER.EXE")) return 128;
+        if (!strcmp(p, "SETUP\\ACTIVATE\\VERSION.TXT")) return 512;
     } else {
+        if (!strcmp(p, "ensemble-run.sh")) return 16;
+        if (!strcmp(p, "ensemble-run.cmd")) return 32;
+        if (!strcmp(p, "ensemble-linux-deps.sh")) return 64;
+        if (!strcmp(p, "basebox.launch.templ.conf")) return 128;
         if (!strcmp(p, "binl64\\basebox")) return 1;
         if (!strcmp(p, "binmac\\basebox")) return 2;
         if (!strcmp(p, "binnt64\\basebox.exe")) return 4;
@@ -238,7 +200,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
 {
     unz_global_info info;
     unz_file_info item;
-    word i, index, mode, found = 0, length, prefix;
+    word i, mode, found = 0, length, prefix;
     word directories = 0;
     char *p, *endP;
     const char *baseP = part == GEOS_PART ? "FREEGEOS" : "BASEBOX";
@@ -260,7 +222,8 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
     if (!extractTotal || UnzGoToFirstFile(zipH)) return FALSE;
     sprintf(oldPath, "%s\\%s", baseP, tagP);
     reuse = !Missing(oldPath);
-    if (reuse && (FileGetPathExtAttributes(oldPath, FEA_NAME, actual,
+    if (reuse && ((FileGetAttributes(oldPath) & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
+                  ThreadGetError() || FileGetPathExtAttributes(oldPath, FEA_NAME, actual,
                   sizeof(actual)) || strcmp(actual, tagP))) return FALSE;
 
     prefix = strlen(baseP);
@@ -292,14 +255,12 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         p = entryName + 9;
         if (!*p || !SafePath(p, part)) return FALSE;
 
-        for (index = 0; index < 3; index++) {
-            if (part == files[index].part && !strcmp(p, files[index].liveP)) break;
-        }
-        if (index != 3) {
-            if (dir || (scripts & (1 << index)) || item.uncompressed_size > 32768L || !item.uncompressed_size ||
-                !ExtractFile(zipH, files[index].stageP, (void*)0, item.uncompressed_size))
+        if (part == GEOS_PART && !strcmp(p, "ENSEMBLE.BAT")) {
+            if (dir || (found & 256) || !item.uncompressed_size ||
+                item.uncompressed_size > 65535UL ||
+                !ExtractFile(zipH, (void*)0, (void*)0, item.uncompressed_size))
                 return FALSE;
-            scripts |= 1 << index;
+            found |= 256;
             continue;
         }
         if (dir && !strcmp(p, baseP)) {
@@ -317,6 +278,8 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
             directories |= 4;
             continue;
         }
+        if (part == GEOS_PART && SameName(endP, "SETUP\\ACTIVATE\\ENSEMBLE.BAT"))
+            return FALSE;
         sprintf(stagePath, "%s\\" STAGE "\\%s", baseP, endP);
         sprintf(oldPath, "%s\\%s\\%s", baseP, tagP, endP);
         if (dir) {
@@ -330,13 +293,12 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
     }
     if (part == GEOS_PART) {
-        if (found != 255 || !(scripts & 1) || !ScriptMatches(0, tagP)) return FALSE;
+        if (found != 1023) return FALSE;
         sprintf(oldPath, "FREEGEOS\\%s\\BOOT\\NET.INI", reuse ? tagP : STAGE);
         if (!ReadPrefix(oldPath)) return FALSE;
         *resultP = Metadata(ioP, tagP, language, platform);
         if (*resultP != OFFER_OK) return FALSE;
-    } else if (found != 15 || (scripts & 6) != 6 ||
-               !ScriptMatches(1, tagP) || !ScriptMatches(2, tagP)) return FALSE;
+    } else if (found != 255) return FALSE;
 
     if (extracted != extractTotal) return FALSE;
     if (reuse) return TRUE;
@@ -344,74 +306,26 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
     return !FileRename(stagePath, tagP);
 }
 
-static Boolean _pascal CopyScript(const char *fromP, const char *toP, Boolean backup)
-{
-    FileHandle inH, outH;
-    dword size;
-    word n;
-    Boolean ok = FALSE;
-
-    inH = FileOpen(fromP, READ_FILE);
-    if (!inH) return FALSE;
-    size = FileSize(inH);
-    if (!size || size > 32768L) goto done;
-    outH = FileCreate(toP, backup ? NEW_FILE :
-                      FCF_NATIVE | FILE_CREATE_TRUNCATE | FILE_DENY_RW | FILE_ACCESS_RW, 0);
-    if (!outH) goto done;
-    while (size) {
-        n = size > CHUNK ? CHUNK : (word)size;
-        if (FileRead(inH, ioP, n, FALSE) != n ||
-            FileWrite(outH, ioP, n, FALSE) != n) break;
-        size -= n;
-    }
-    ok = !size && !FileCommit(outH, FALSE);
-    if (FileClose(outH, FALSE)) ok = FALSE;
-    if (backup && !ok) FileDelete(toP);
-done:
-    FileClose(inH, FALSE);
-    return ok;
-}
-
-static Boolean _pascal Publish(const char *tempP, const char *nameP, char value)
-{
-    if (!PutByte(tempP, value)) return FALSE;
-    if (!FileRename(tempP, nameP)) return TRUE;
-    FileDelete(tempP);
-    return FALSE;
-}
-
 /***********************************************************************
  * FUNCTION: CommitUpdate
- * DESCRIPTION: Keep backups until the unchanged outer launcher sees the
- *              marker or until all original scripts are back on disk.
+ * DESCRIPTION: Publish one complete request in the verified HostFS root.
+ *              A rename must fail if another request already exists.
  ***********************************************************************/
 static Boolean _pascal CommitUpdate(word selected)
 {
-    word i;
-    Boolean restored = TRUE;
+    FileHandle fileH;
+    word length;
+    Boolean ok;
 
-    if (PendingUpdate()) return FALSE;
-    for (i = 0; i < 3; i++) {
-        if (!(selected & files[i].part)) continue;
-        if (!CopyScript(files[i].liveP, files[i].backupP, TRUE)) return FALSE;
-        backups |= 1 << i;
-    }
-    if (!Publish("EUREC.TMP", RECORD, (char)('0' + selected))) return FALSE;
-    backups = 0;
-    SetProgress(98);
-    for (i = 0; i < 3; i++) {
-        if ((selected & files[i].part) &&
-            !CopyScript(files[i].stageP, files[i].liveP, FALSE)) break;
-    }
-    if (i == 3) {
-        SetProgress(99);
-        if (Publish("EUMK.TMP", MARKER, '1')) return TRUE;
-    }
-
-    for (i = 0; i < 3; i++) {
-        if ((selected & files[i].part) &&
-            !CopyScript(files[i].backupP, files[i].liveP, FALSE)) restored = FALSE;
-    }
-    if (restored && !FileDelete(RECORD)) backups = scripts;
+    length = ActivationRequest(ioP, offer.geo.tag,
+                               (selected & BOX_PART) ? offer.box.tag : (void*)0);
+    if (!length || PendingUpdate()) return FALSE;
+    *stagePath = 0;
+    fileH = FileCreateTempFile(stagePath, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
+    if (!fileH) return FALSE;
+    ok = FileWrite(fileH, ioP, length, FALSE) == length && !FileCommit(fileH, FALSE);
+    if (FileClose(fileH, FALSE)) ok = FALSE;
+    if (ok && !PendingUpdate() && !FileRename(stagePath, REQUEST)) return TRUE;
+    FileDelete(stagePath);
     return FALSE;
 }

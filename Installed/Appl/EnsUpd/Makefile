@@ -6,7 +6,7 @@
 GEODE           = ensupd
 ASM_TO_OBJS     =
 UI_TO_RDFS      =
-SRCS            = contract.h package.h ensupd.goc
+SRCS            = package.h ensupd.goc
 OBJS            = ensupd.obj
 LOBJS           =
 
