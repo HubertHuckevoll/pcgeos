@@ -25,5 +25,4 @@ curl --noproxy '*' --cacert Server/ca.pem --fail --silent \
     exit 1
 }
 if [ "${1:-}" = --server-only ]; then exit 0; fi
-unset BASEBOX_BUILD
 exec "$root/ENSEMBLE/ensemble.sh"

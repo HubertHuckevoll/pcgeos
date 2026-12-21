@@ -61,7 +61,7 @@ Start the disposable installation with this command on each full launch.
 ~/EnsUpdStartup/start.sh
 ```
 
-The script checks https://localhost:8444 and starts the ensupd-startup user service if necessary. It clears the Basebox override and calls the outer launcher. Initial setup runs without UPDATE.BAT. Wait for the file copies to finish. Keep the folder name ENSEMBLE. Basebox mounts its parent as drive C, so DOS can access other files in that parent directory. Open Ensemble Update in WORLD.
+The script checks https://localhost:8444 and starts the ensupd-startup user service if necessary. It then calls the outer launcher. Initial setup runs without UPDATE.BAT. Wait for the file copies to finish. Keep the folder name ENSEMBLE. Basebox mounts its parent as drive C, so DOS can access other files in that parent directory. Open Ensemble Update in WORLD.
 
 - Start with Release. Confirm that both columns show 600 in normal text and installation is disabled. The initial Basebox directory is 202.
 - Select Beta. Confirm that 600BETA1 is green. Install and exit Ensemble completely. Restart with the same command. Verify that only the PC/GEOS ZIP was requested and both Basebox launchers are unchanged.
@@ -105,5 +105,5 @@ The command builds both variants with https://localhost:8444 and replaces only ~
 - Check a failed connection, duplicate fields and invalid JSON. A response without a usable tag must not open the window automatically. Manual launch must still work during an automatic check.
 - Cancel each download in turn. Check that no temporary ZIPs or pending markers remain. Repeat with a damaged ZIP, a wrong directory, an incorrect NET.INI tag and a missing inner launcher. Reject a combined ZIP. Verify that no failure publishes UPDATE.BAT.
 - Check all six transitions between Release, Beta and Latest. Preserve a user document, GEOS.INI and basebox.conf. Check manual FREEGEOS\\600\\GSETUP ACTIVATE and restart. Without GFS.INI, several valid distributions must stop startup.
-- Check ensemble.sh and ensemble.cmd separately. Move a test copy to a path with spaces. Verify the default survives a temporary BASEBOX_BUILD override. Check conflicting overrides, duplicate directives, invalid tags and missing binaries.
+- Check ensemble.sh and ensemble.cmd separately. Move a test copy to a path with spaces. A PC/GEOS-only update must use the saved tag. A combined update must use the tag from UPDATE.BAT. Check duplicate directives, invalid tags and missing binaries.
 - Run UPDATE.BAT directly without ENSUPD. It must do nothing. Start a combined request without its required DOS tag. The request must remain. Interrupt activation after GFS.INI changes and retry. Confirm that VERSION.TXT contains one Basebox line and that the source payload stays unchanged.
