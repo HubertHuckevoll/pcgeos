@@ -5,11 +5,12 @@
  * include their headers in the ZIP and must be compared in full. */
 #define FFAF_RAW 0x80
 #define READ_FILE (FILE_ACCESS_R | FILE_DENY_W | FFAF_RAW)
-#define STAGE "@ENSUPD"
+#define STAGE_NAME "ENSUPD"
 #define REQUEST "UPDATE.BAT"
 
 static char *ioP;
 static PathName entryName, stagePath, oldPath;
+static char stageDir[FILE_LONGNAME_LENGTH + sizeof("\\" STAGE_NAME)];
 static dword extracted, extractTotal;
 
 static Boolean _pascal Missing(const char *pathP)
@@ -59,7 +60,33 @@ static Boolean _pascal PendingUpdate(void)
     return !Missing(REQUEST);
 }
 
-/* Only remove a new, private staging directory created in this operation.
+/* Map the local SP_PRIVATE_DATA directory to ENSROOT. Both ends of
+ * FileMove must stay on the same HostFS volume. The lock file stays
+ * outside the directory so a retry can open it after a move or exit. */
+static FileHandle _pascal LockStage(void)
+{
+    word length = strlen(rootPath);
+    char *privateP;
+
+    if (!TempDirectory(stagePath, SP_PRIVATE_DATA) ||
+        strncmp(stagePath, rootPath, length)) return 0;
+    privateP = stagePath + length;
+    if (rootPath[length - 1] != '\\') {
+        if (*privateP != '\\') return 0;
+        privateP++;
+    }
+    if (!*privateP || strchr(privateP, '\\') ||
+        strlen(privateP) > FILE_LONGNAME_LENGTH ||
+        (FileGetAttributes(privateP) & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
+        ThreadGetError()) return 0;
+
+    sprintf(stageDir, "%s\\" STAGE_NAME, privateP);
+    sprintf(stagePath, "%s.LCK", stageDir);
+    return FileCreate(stagePath, FCF_NATIVE | FILE_CREATE_NO_TRUNCATE |
+                      FILE_DENY_RW | FILE_ACCESS_RW, 0);
+}
+
+/* The staging directory is reserved for incomplete package files.
  * Read a small batch at a time. Never follow GEOS links. */
 static Boolean _pascal RemoveStage(const char *nameP, word depth)
 {
@@ -69,7 +96,10 @@ static Boolean _pascal RemoveStage(const char *nameP, word depth)
     word extra, n;
     Boolean ok = TRUE;
 
-    if (depth > 12) return FALSE;
+    if (depth > 12 ||
+        (FileGetAttributes(nameP) & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
+        ThreadGetError()) return FALSE;
+
     FilePushDir();
     if (!FileSetCurrentPathRaw(0, nameP)) {
         FilePopDir();
@@ -84,6 +114,7 @@ static Boolean _pascal RemoveStage(const char *nameP, word depth)
         listH = 0;
         n = FileEnum(&params, &listH, &extra);
         if (!listH || !n || n > 32) {
+            if (n) ok = FALSE;
             if (listH) MemFree(listH);
             break;
         }
@@ -102,6 +133,9 @@ static Boolean _pascal RemoveStage(const char *nameP, word depth)
         }
         MemFree(listH);
     } while (ok && extra);
+
+    /* HostFS omits the DOS directory header from the list. */
+    if (ok) FileDelete("@DIRNAME.000");
     FilePopDir();
     return ok && !FileDeleteDir(nameP);
 }
@@ -280,7 +314,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
         if (part == GEOS_PART && SameName(endP, "SETUP\\ACTIVATE\\ENSEMBLE.BAT"))
             return FALSE;
-        sprintf(stagePath, "%s\\" STAGE "\\%s", baseP, endP);
+        sprintf(stagePath, "%s\\%s", stageDir, endP);
         sprintf(oldPath, "%s\\%s\\%s", baseP, tagP, endP);
         if (dir) {
             if (FileCreateDir(stagePath)) return FALSE;
@@ -294,16 +328,17 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
     }
     if (part == GEOS_PART) {
         if (found != 1023) return FALSE;
-        sprintf(oldPath, "FREEGEOS\\%s\\BOOT\\NET.INI", reuse ? tagP : STAGE);
-        if (!ReadPrefix(oldPath)) return FALSE;
+        if (reuse) sprintf(oldPath, "FREEGEOS\\%s", tagP);
+        sprintf(stagePath, "%s\\BOOT\\NET.INI", reuse ? oldPath : stageDir);
+        if (!ReadPrefix(stagePath)) return FALSE;
         *resultP = Metadata(ioP, tagP, language, platform);
         if (*resultP != OFFER_OK) return FALSE;
     } else if (found != 255) return FALSE;
 
     if (extracted != extractTotal) return FALSE;
     if (reuse) return TRUE;
-    sprintf(stagePath, "%s\\" STAGE, baseP);
-    return !FileRename(stagePath, tagP);
+    sprintf(oldPath, "%s\\%s", baseP, tagP);
+    return !FileMove(stageDir, oldPath, 0, 0);
 }
 
 /***********************************************************************

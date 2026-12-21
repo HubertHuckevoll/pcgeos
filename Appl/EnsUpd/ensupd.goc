@@ -600,6 +600,7 @@ typedef struct {
 @chunk char NoEnglish[] = "No English PC/GEOS update is available on this channel.";
 @chunk char NoGerman[] = "No German PC/GEOS update is available on this channel.";
 @chunk char BadDependency[] = "The server did not supply valid information for the required Basebox update.";
+@chunk char StageError[] = "Cannot prepare the update directory.";
 @end Strings;
 
 @start MonikerResource, data;
@@ -858,6 +859,20 @@ static Boolean _pascal LoadHTTP(void)
     return httpH != 0;
 }
 
+/* Build the local standard path. Allow 14 extra bytes for FileCreateTempFile.
+ * The C wrapper discards the carry flag. Check the end pointer. */
+static Boolean _pascal TempDirectory(char *pathP, StandardPath sp)
+{
+    char *endP = pathP;
+
+    if (!FileConstructFullPath(&endP, sizeof(PathName), sp, "", TRUE) ||
+        endP == pathP || endP - pathP > sizeof(PathName) - 15 || *endP) {
+        *pathP = 0;
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /***********************************************************************
  * FUNCTION: Download
  * DESCRIPTION: Check each destination before passing it to the URL driver.
@@ -877,7 +892,7 @@ static FileHandle _pascal Download(const char *urlP, Boolean package, char *name
     *nameP = 0;
     if (!httpH || !Https(urlP)) return 0;
     if (urlP != requestURL) strcpy(requestURL, urlP);
-    strcpy(nameP, rootPath);
+    if (!TempDirectory(nameP, SP_PRIVATE_DATA)) return 0;
     fileH = FileCreateTempFile(nameP, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
     if (!fileH) {
         *nameP = 0;
@@ -1087,18 +1102,16 @@ static FileHandle _pascal DownloadPackage(word part, const Package *packageP, ch
 static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fileH)
 {
     MemHandle zipH = 0;
-    const char *stageP;
     Boolean ok = FALSE;
     optr error;
     OfferResult result = OFFER_OK;
 
-    stageP = part == GEOS_PART ? "FREEGEOS\\" STAGE : "BASEBOX\\" STAGE;
     ShowStatus(part == GEOS_PART ? @Preparing : @PreparingBox);
     if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
         !UnzInitUnzDesc(fileH, &zipH) && zipH) {
-        if (!FileCreateDir(stageP)) {
+        if (!FileCreateDir(stageDir)) {
             ok = ExtractTree(zipH, part, packageP->tag, &result);
-            if (!Missing(stageP) && !RemoveStage(stageP, 0)) ok = FALSE;
+            if (!Missing(stageDir) && !RemoveStage(stageDir, 0)) ok = FALSE;
         }
         UnzDestroyUnzDesc(zipH);
     }
@@ -1122,7 +1135,7 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
     word selected = available;
     Boolean prepared = FALSE;
     MemHandle bufferH = 0;
-    FileHandle geoH = 0, boxH = 0;
+    FileHandle geoH = 0, boxH = 0, lockH = 0;
     char *boxNameP = (void*)0;
     Boolean cleaned = TRUE, downloaded;
 
@@ -1135,11 +1148,22 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
         available = 0;
         goto done;
     }
+
+    lockH = LockStage();
+    if (!lockH) {
+        ShowStatus(@StageError);
+        goto done;
+    }
     if (PendingUpdate()) {
         ShowStatus(@Pending);
         available = 0;
         goto done;
     }
+    if (!Missing(stageDir) && !RemoveStage(stageDir, 0)) {
+        ShowStatus(@StageError);
+        goto done;
+    }
+
     bufferH = MemAlloc(CHUNK * 2 + sizeof(PathName), HF_DYNAMIC, HAF_ZERO_INIT);
     if (!bufferH || !LoadHTTP()) {
         ShowStatus(@CannotStart);
@@ -1184,6 +1208,7 @@ done:
     if (httpH) GeodeFreeLibrary(httpH);
     httpH = 0;
     if (bufferH) MemFree(bufferH);
+    if (lockH) FileClose(lockH, FALSE);
     ioP = (void*)0;
     FilePopDir();
     if (prepared || cancelled) ShowStatus(cleaned ? NullOptr : @CleanupError);
@@ -1206,7 +1231,6 @@ finish:
  ***********************************************************************/
 @method UpdateProcessClass, MSG_EU_CHECK, MSG_EU_INITIAL_CHECK
 {
-    char *pathP = rootPath;
     optr error = NullOptr;
     Boolean canInstall, pending;
     word changed = 0;
@@ -1219,8 +1243,7 @@ finish:
         error = @Unsupported;
         goto done;
     }
-    if (!FileConstructFullPath(&pathP, sizeof(rootPath), SP_TOP, "", TRUE) ||
-        strlen(rootPath) + 15 > sizeof(tempName)) {
+    if (!TempDirectory(rootPath, SP_TOP)) {
         error = @NeedLaunch;
         goto done;
     }
