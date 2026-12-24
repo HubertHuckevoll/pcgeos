@@ -21,7 +21,9 @@ if "%4"=="INSTALL" goto CONFIRM
 if not "%4"=="" goto USAGE
 
 if exist geosec.ini goto CHECKINI
-if not exist geos.ini goto INSTALL
+if exist geos.ini goto CHECKINI
+if exist gfs.ini goto NOINI
+goto INSTALL
 
 :CHECKINI
 if not exist gfs.ini goto ACTIVATE
@@ -145,6 +147,10 @@ goto END
 
 :NOENTRY
 echo Use GSETUP.EXE from the Ensemble root directory.
+goto END
+
+:NOINI
+echo ERROR: Restore GEOS.INI or GEOSEC.INI before installation.
 goto END
 
 :BADDIR

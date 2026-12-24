@@ -6,12 +6,14 @@
 #define FFAF_RAW 0x80
 #define READ_FILE (FILE_ACCESS_R | FILE_DENY_W | FFAF_RAW)
 #define STAGE_NAME "ENSUPD"
-#define REQUEST "UPDATE.BAT"
+#define REQUEST "FREEGEOS\\SETUP.BAT"
+#define SETUP_NEW "FREEGEOS\\SETUP.NEW"
 
 static char *ioP;
-static PathName entryName, stagePath, oldPath;
+static PathName entryName, stagePath, oldPath, treePath;
 static char stageDir[FILE_LONGNAME_LENGTH + sizeof("\\" STAGE_NAME)];
 static dword extracted, extractTotal;
+static word stagedParts;
 
 static Boolean _pascal Missing(const char *pathP)
 {
@@ -43,6 +45,9 @@ static Boolean _pascal EnterRoot(void)
     if ((FileGetAttributes("FREEGEOS") & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
         ThreadGetError()) return FALSE;
 
+    if ((FileGetAttributes("BASEBOX") & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
+        ThreadGetError()) return FALSE;
+
     strcpy(tempName, rootPath);
     probeH = FileCreateTempFile(tempName, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
     if (!probeH) return FALSE;
@@ -58,6 +63,25 @@ static Boolean _pascal EnterRoot(void)
 static Boolean _pascal PendingUpdate(void)
 {
     return !Missing(REQUEST);
+}
+
+/* SETUP.NEW proves that these host setup files belong to an interrupted
+ * publication. Never remove setup from an already published update.
+ * The caller holds the exclusive update lock. Delete the guard last. */
+static Boolean _pascal RecoverSetup(void)
+{
+    static const char *files[] = {
+        "BASEBOX\\setup.sh.new", "BASEBOX\\setup.cmd.new",
+        "BASEBOX\\setup.sh", "BASEBOX\\setup.cmd", SETUP_NEW
+    };
+    word i;
+
+    if (PendingUpdate()) return FALSE;
+    if (Missing(SETUP_NEW)) return TRUE;
+    for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        if (!Missing(files[i]) && FileDelete(files[i])) return FALSE;
+    }
+    return TRUE;
 }
 
 /* Map the local SP_PRIVATE_DATA directory to ENSROOT. Both ends of
@@ -234,7 +258,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
 {
     unz_global_info info;
     unz_file_info item;
-    word i, mode, found = 0, length, prefix;
+    word i, mode, found = 0, length, prefix, bit;
     word directories = 0;
     char *p, *endP;
     const char *baseP = part == GEOS_PART ? "FREEGEOS" : "BASEBOX";
@@ -304,6 +328,19 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
         if (strncmp(p, baseP, prefix) || p[prefix] != '\\') return FALSE;
         p += prefix + 1;
+        /* Setup files are not part of a retained version. Keep their exact
+         * bytes in private staging, separate from the version payload. */
+        if ((part == GEOS_PART && !strcmp(p, "SETUP.BAT")) ||
+            (part == BOX_PART && (!strcmp(p, "setup.sh") || !strcmp(p, "setup.cmd")))) {
+            bit = part == GEOS_PART ? 1024 : (!strcmp(p, "setup.sh") ? 256 : 512);
+
+            if (dir || (found & bit) || !item.uncompressed_size ||
+                item.uncompressed_size > 65535UL) return FALSE;
+            sprintf(stagePath, "%s\\%s", stageDir, p);
+            if (!ExtractFile(zipH, stagePath, (void*)0, item.uncompressed_size)) return FALSE;
+            found |= bit;
+            continue;
+        }
         endP = strchr(p, '\\');
         if (endP) *endP++ = 0;
         if (strcmp(p, tagP)) return FALSE;
@@ -314,7 +351,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
         if (part == GEOS_PART && SameName(endP, "SETUP\\ACTIVATE\\ENSEMBLE.BAT"))
             return FALSE;
-        sprintf(stagePath, "%s\\%s", stageDir, endP);
+        sprintf(stagePath, "%s\\%s", treePath, endP);
         sprintf(oldPath, "%s\\%s\\%s", baseP, tagP, endP);
         if (dir) {
             if (FileCreateDir(stagePath)) return FALSE;
@@ -327,40 +364,58 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
     }
     if (part == GEOS_PART) {
-        if (found != 1023) return FALSE;
+        if (found != 2047) return FALSE;
         if (reuse) sprintf(oldPath, "FREEGEOS\\%s", tagP);
-        sprintf(stagePath, "%s\\BOOT\\NET.INI", reuse ? oldPath : stageDir);
+        sprintf(stagePath, "%s\\BOOT\\NET.INI", reuse ? oldPath : treePath);
         if (!ReadPrefix(stagePath)) return FALSE;
         *resultP = Metadata(ioP, tagP, language, platform);
         if (*resultP != OFFER_OK) return FALSE;
-    } else if (found != 255) return FALSE;
+    } else if (found != 1023) return FALSE;
 
     if (extracted != extractTotal) return FALSE;
-    if (reuse) return TRUE;
-    sprintf(oldPath, "%s\\%s", baseP, tagP);
-    return !FileMove(stageDir, oldPath, 0, 0);
+    if (!reuse) stagedParts |= part;
+    return TRUE;
 }
 
 /***********************************************************************
  * FUNCTION: CommitUpdate
- * DESCRIPTION: Publish one complete request in the verified HostFS root.
- *              A rename must fail if another request already exists.
+ * DESCRIPTION: Hold host setup behind SETUP.NEW. Publish DOS setup last.
+ *              All files are closed and CRC-checked before this step.
+ *              A failed publication keeps the guard for locked recovery.
  ***********************************************************************/
 static Boolean _pascal CommitUpdate(word selected)
 {
-    FileHandle fileH;
-    word length;
-    Boolean ok;
+    static const char *files[] = {
+        "BASEBOX\\setup.sh", "BASEBOX\\setup.cmd",
+        "BASEBOX\\setup.sh.new", "BASEBOX\\setup.cmd.new"
+    };
+    word i;
 
-    length = ActivationRequest(ioP, offer.geo.tag,
-                               (selected & BOX_PART) ? offer.box.tag : (void*)0);
-    if (!length || PendingUpdate()) return FALSE;
-    *stagePath = 0;
-    fileH = FileCreateTempFile(stagePath, FCF_NATIVE | FILE_ACCESS_RW | FILE_DENY_RW, 0);
-    if (!fileH) return FALSE;
-    ok = FileWrite(fileH, ioP, length, FALSE) == length && !FileCommit(fileH, FALSE);
-    if (FileClose(fileH, FALSE)) ok = FALSE;
-    if (ok && !PendingUpdate() && !FileRename(stagePath, REQUEST)) return TRUE;
-    FileDelete(stagePath);
-    return FALSE;
+    if (PendingUpdate() || !Missing(SETUP_NEW)) return FALSE;
+    /* Do not replace setup supplied by an overlay or another operation. */
+    for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        if (!Missing(files[i])) return FALSE;
+    }
+    /* All required archives pass validation before a version moves. */
+    if (stagedParts & GEOS_PART) {
+        sprintf(stagePath, "%s\\GEOS", stageDir);
+        sprintf(oldPath, "FREEGEOS\\%s", offer.geo.tag);
+        if (FileMove(stagePath, oldPath, 0, 0)) return FALSE;
+    }
+    if (stagedParts & BOX_PART) {
+        sprintf(stagePath, "%s\\BASEBOX", stageDir);
+        sprintf(oldPath, "BASEBOX\\%s", offer.box.tag);
+        if (FileMove(stagePath, oldPath, 0, 0)) return FALSE;
+    }
+    sprintf(stagePath, "%s\\SETUP.BAT", stageDir);
+    if (FileMove(stagePath, SETUP_NEW, 0, 0)) return FALSE;
+    if (selected & BOX_PART) {
+        sprintf(stagePath, "%s\\setup.sh", stageDir);
+        if (FileMove(stagePath, files[2], 0, 0)) return FALSE;
+        sprintf(stagePath, "%s\\setup.cmd", stageDir);
+        if (FileMove(stagePath, files[3], 0, 0) ||
+            FileRename(files[2], "setup.sh") ||
+            FileRename(files[3], "setup.cmd")) return FALSE;
+    }
+    return !PendingUpdate() && !FileRename(SETUP_NEW, "SETUP.BAT");
 }

@@ -3,7 +3,6 @@
 #include <dos.h>
 #include <i86.h>
 #include <io.h>
-#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -64,15 +63,21 @@ static int _pascal CopyFile(const char *fromP, const char *toP)
     return fclose(outP) || failed;
 }
 
-/* Leave the full executable name in ownPath. Never pass shell syntax
- * from the INI file or a directory entry to COMMAND.COM. */
-static int _pascal Distribution(const char *dirP)
+/* Check the required distribution files before setup changes the root. */
+static int _pascal CheckDistribution(const char *dirP)
 {
     static const char *files[] = {
-        "\\BOOT\\GFS.IMG", "\\GSETUP.BAT", "\\GINST.BAT",
-        "\\GACT.BAT", "\\GSETUP.EXE"
+        "\\BOOT\\GFS.IMG", "\\BOOT\\NET%s.INI", "\\GSETUP.BAT", "\\GINST.BAT",
+        "\\GACT.BAT", "\\GSETUP.EXE",
+        "\\BOOT\\SYSTEM\\GEOS%s.GEO", "\\BOOT\\SYSTEM\\HOSTIF%s.GEO",
+        "\\SETUP\\ACTIVATE\\LOADER%s.EXE", "\\BOOT\\SYSTEM\\FS\\MEGAFILE.GEO",
+        "\\BOOT\\SYSTEM\\FS\\NTFAT%s.GEO", "\\BOOT\\SYSTEM\\FS\\MS4%s.GEO",
+        "\\BOOT\\SYSTEM\\FS\\MSLF%s.GEO", "\\BOOT\\SYSTEM\\FS\\DRI%s.GEO",
+        "\\BOOT\\SYSTEM\\FS\\CDROM%s.GEO", "\\BOOT\\SYSTEM\\FS\\MSNET%s.GEO",
+        "\\BOOT\\SYSTEM\\FS\\OS2%s.GEO", "\\BOOT\\SYSTEM\\FS\\HOSTFS%s.GEO"
     };
     unsigned i, length, attr;
+    int ec;
 
     if (!_fullpath(ownPath, dirP, sizeof(ownPath)) || !UpperDosPath(ownPath))
         return 0;
@@ -81,95 +86,12 @@ static int _pascal Distribution(const char *dirP)
         strspn(ownPath, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.\\:") != length)
         return 0;
     strcpy(ownPath + length, "\\BOOT\\NET.INI");
-    if (access(ownPath, 0)) {
-        strcpy(ownPath + length, "\\BOOT\\NETEC.INI");
-        if (access(ownPath, 0)) return 0;
-    }
+    ec = access(ownPath, 0) != 0;
     for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-        strcpy(ownPath + length, files[i]);
+        sprintf(ownPath + length, files[i], ec ? "EC" : "");
         if (_dos_getfileattr(ownPath, &attr) || (attr & _A_SUBDIR)) return 0;
     }
     return 1;
-}
-
-/* Read only the [gfs] bootstrapPath key. Accept both forms written by
- * WriteGfsIni. An absolute path can refer to an external distribution. */
-static int _pascal ActiveDistribution(void)
-{
-    FILE *iniP;
-    char *p, *endP;
-    int gfs = 0;
-
-    iniP = fopen("GFS.INI", "r");
-    if (!iniP) return 0;
-    bootPath[0] = 0;
-    while (fgets(gfsText, sizeof(gfsText), iniP)) {
-        p = gfsText + strspn(gfsText, " \t");
-        p[strcspn(p, ";\r\n")] = 0;
-        endP = p + strlen(p);
-        while (endP > p && isspace(endP[-1])) *--endP = 0;
-        if (*p == '[') {
-            gfs = !stricmp(p, "[gfs]");
-        } else if (gfs && !strnicmp(p, "bootstrapPath", 13)) {
-            p += 13;
-            p += strspn(p, " \t");
-            if (*p++ != '=') continue;
-            p += strspn(p, " \t");
-            if (!*p || *bootPath || !appendText(bootPath, sizeof(bootPath), p))
-                goto invalid;
-        }
-    }
-    if (ferror(iniP) || !*bootPath) goto invalid;
-    normalizeSeparators(bootPath);
-    endP = strrchr(bootPath, '\\');
-    if (!endP || stricmp(endP, "\\BOOT")) goto invalid;
-    *endP = 0;
-    fclose(iniP);
-    return Distribution(bootPath);
-
-invalid:
-    fclose(iniP);
-    return 0;
-}
-
-/***********************************************************************
- * ROUTINE:     StartDistribution
- * DESCRIPTION: Run the selected setup program from the writable root.
- *              Without a selection, require one complete distribution.
- * RETURN:      Zero only if setup completed.
- ***********************************************************************/
-static int _pascal StartDistribution(void)
-{
-    struct find_t item;
-    unsigned error;
-    int found = 0;
-    const char *modeP = (void*)0;
-
-    if (!ActiveDistribution()) {
-        error = _dos_findfirst("FREEGEOS\\*.*", _A_SUBDIR, &item);
-        while (!error) {
-            if ((item.attrib & _A_SUBDIR) && isalnum(item.name[0])) {
-                sprintf(launcherDir, "FREEGEOS\\%s", item.name);
-                if (Distribution(launcherDir)) {
-                    if (found) {
-                        puts("Multiple distributions. Run FREEGEOS\\tag\\GSETUP ACTIVATE.");
-                        return 1;
-                    }
-                    strcpy(batchPath, ownPath);
-                    found = 1;
-                }
-            }
-            error = _dos_findnext(&item);
-        }
-        if (!found || error != 18) { /* DOS error 18 means end of search. */
-            puts("Cannot select a FREEGEOS distribution.");
-            return 1;
-        }
-        strcpy(ownPath, batchPath);
-        if (!access("GEOS.INI", 0) || !access("GEOSEC.INI", 0))
-            modeP = "ACTIVATE";
-    }
-    return spawnl(P_WAIT, ownPath, ownPath, modeP, (void*)0) != 0;
 }
 
 int main(int argc, char *argv[])
@@ -178,7 +100,6 @@ int main(int argc, char *argv[])
     int exitCode;
     int i;
 
-    if (argc == 2 && !strcmp(argv[1], "/START")) return StartDistribution();
     if (argc == 4 && !strcmp(argv[1], "/COPY")) return CopyFile(argv[2], argv[3]);
 
     /* Silence one probe. Only this process and its child inherit NUL. */
@@ -235,7 +156,8 @@ int main(int argc, char *argv[])
 
     /* COMMAND.COM /C can return zero after any batch error. Only the
      * success path writes OK to this private, initially empty file. */
-    if (strpbrk(launcherDir, " &|<>%") || !CreateTempFile(resultPath, &i)) {
+    if (!CheckDistribution(launcherDir) ||
+        strpbrk(launcherDir, " &|<>%") || !CreateTempFile(resultPath, &i)) {
         writeError();
         return 1;
     }

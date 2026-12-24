@@ -1411,6 +1411,8 @@ IF (fg) {
 
 		DIR (freegeos) {
 
+			TEMPLATE Tools/build/product/bbxensem/Template/FreeGEOS/SETUP.BAT LOCALPC
+
 			DIR (ENVAR(versionTag)) {
 
 				#

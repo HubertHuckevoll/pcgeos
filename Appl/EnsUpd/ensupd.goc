@@ -92,32 +92,6 @@ static int _pascal ValidTag(const char *tagP, word part)
     return part == GEOS_PART ? DosName(tagP) : !Device(tagP);
 }
 
-/* The caller supplies a CHUNK buffer. The fixed text and both validated
- * names fit in 600 bytes. DOS CALL is for batch files only. Run the EXE
- * directly and check ERRORLEVEL before the next command. */
-static word _pascal ActivationRequest(char *dataP, const char *geoP,
-                                      const char *boxP)
-{
-    if (!ValidTag(geoP, GEOS_PART) || (boxP && !ValidTag(boxP, BOX_PART)))
-        return 0;
-
-    strcpy(dataP, "@echo off\r\n"
-           "rem Ensemble Update - Pending activation\r\n"
-           "rem Start Ensemble to apply this request. Do not edit or run it.\r\n"
-           "rem The host reads the optional Basebox tag before DOS starts.\r\n"
-           "rem ENSEMBLE.BAT removes this file after successful activation.\r\n");
-    if (boxP) sprintf(dataP + strlen(dataP), "rem BASEBOX=%s\r\n", boxP);
-    strcat(dataP, "if not \"%ENSUPD%\"==\"1\" goto END\r\n");
-    if (boxP) sprintf(dataP + strlen(dataP),
-        "if not \"%%BASEBOX_RELEASE_TAG%%\"==\"%s\" goto END\r\n", boxP);
-    sprintf(dataP + strlen(dataP),
-            "if not exist FREEGEOS\\%s\\GSETUP.EXE goto END\r\n"
-            "FREEGEOS\\%s\\GSETUP.EXE ACTIVATE\r\n"
-            "if errorlevel 1 goto END\r\n"
-            "set ENSUPD=2\r\n:END\r\n", geoP, geoP);
-    return strlen(dataP);
-}
-
 static int _pascal Https(const char *urlP)
 {
     const char *p;
@@ -1107,11 +1081,11 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
     OfferResult result = OFFER_OK;
 
     ShowStatus(part == GEOS_PART ? @Preparing : @PreparingBox);
+    sprintf(treePath, "%s\\%s", stageDir, part == GEOS_PART ? "GEOS" : "BASEBOX");
     if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
         !UnzInitUnzDesc(fileH, &zipH) && zipH) {
-        if (!FileCreateDir(stageDir)) {
+        if (!FileCreateDir(treePath)) {
             ok = ExtractTree(zipH, part, packageP->tag, &result);
-            if (!Missing(stageDir) && !RemoveStage(stageDir, 0)) ok = FALSE;
         }
         UnzDestroyUnzDesc(zipH);
     }
@@ -1159,11 +1133,14 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
         available = 0;
         goto done;
     }
-    if (!Missing(stageDir) && !RemoveStage(stageDir, 0)) {
+    if (!RecoverSetup() ||
+        (!Missing(stageDir) && !RemoveStage(stageDir, 0)) ||
+        FileCreateDir(stageDir)) {
         ShowStatus(@StageError);
         goto done;
     }
 
+    stagedParts = 0;
     bufferH = MemAlloc(CHUNK * 2 + sizeof(PathName), HF_DYNAMIC, HAF_ZERO_INIT);
     if (!bufferH || !LoadHTTP()) {
         ShowStatus(@CannotStart);
@@ -1201,6 +1178,7 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
         if (PendingUpdate()) available = 0;
     }
 done:
+    if (lockH && !Missing(stageDir) && !RemoveStage(stageDir, 0)) cleaned = FALSE;
     if (boxNameP) {
         if (geoH || *tempName) cleaned = RemoveDownload(geoH, tempName);
         if (!RemoveDownload(boxH, boxNameP)) cleaned = FALSE;

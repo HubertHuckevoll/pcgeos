@@ -5,16 +5,28 @@ live with the bbxensem product files under Tools/build/product/bbxensem/gsetup.
 
 ## Startup
 
-Keep the original FREEGEOS directory. ENSEMBLE.BAT calls its
-GSETUP.EXE with /START to read [gfs] bootstrapPath or select the only
-complete distribution. It waits for the selected GSETUP.EXE before loading
-GEOS. Run FREEGEOS\\tag\\GSETUP ACTIVATE to switch manually.
+Start ENSEMBLE.BAT from the Ensemble root. It CALLs FREEGEOS/SETUP.BAT
+only when that file exists. Each distribution supplies its own setup.
+Setup runs its versioned GSETUP.EXE without a mode for first installation,
+or with ACTIVATE when GEOS.INI or GEOSEC.INI exists. If GFS.INI exists
+without either user INI, setup stops to protect user data.
+
+GSetup checks the required bootstrap files before it starts setup.
+The permanent launcher checks GEOSSETUP=1, GFS.INI and its loader before
+it deletes SETUP.BAT. Failure keeps setup for retry. Normal startup runs
+the loader directly, without GSetup or a distribution search. /SETUP skips
+the loader. Run FREEGEOS\\tag\\GSETUP ACTIVATE to switch manually.
 
 GSETUP.BAT receives the distribution, free drive, temporary result name
 and optional mode. COMMAND.COM can return zero after a batch error.
 Only a successful setup writes OK to the result file. GSETUP.EXE checks
 and removes it. Generated scripts use /COPY to check writes and close
-errors. ENSEMBLE.BAT owns the separate pending request UPDATE.BAT.
+errors. The distribution setup checks ERRORLEVEL immediately and sets
+GEOSSETUP=1 only after success. It never deletes itself. The old /START
+mode and UPDATE.BAT protocol are removed.
+
+See [the component contract](../../../pcgeos-tools/GeoPulse/DistributionSetup.md)
+for the ZIP layout, host setup and joint publication through SETUP.NEW.
 
 ## GFS.INI
 
