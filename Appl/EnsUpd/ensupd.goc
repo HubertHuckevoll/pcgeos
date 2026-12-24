@@ -14,6 +14,7 @@
 #include <htmldrv.h>
 #include <unzip.h>
 #include <fileEnum.h>
+#include <disk.h>
 #pragma code_seg("ContractCode")
 
 /* Leave one extra byte to detect a truncated DOS environment value. */
@@ -44,7 +45,7 @@ static int _pascal AlphaNum(char c)
 
 static int _pascal SameName(const char *aP, const char *bP)
 {
-    while (*aP && toupper(*aP) == toupper(*bP)) {
+    while (*aP && toupper((unsigned char)*aP) == toupper((unsigned char)*bP)) {
         aP++;
         bP++;
     }
@@ -267,8 +268,7 @@ static int _pascal SafePath(char *p, word part)
             return 1;
         }
         if (*endP) *endP = 0;
-        if (Device(p) || (part == GEOS_PART && !DosName(p) &&
-            strcmp(p, "@DIRNAME.000"))) return 0;
+        if (Device(p)) return 0;
         if (!more) return 1;
         *endP = '\\';
         p = endP + 1;
@@ -284,48 +284,6 @@ static char *_pascal Trim(char *p)
     endP = p + strlen(p);
     while (endP > p && strchr(" \r\t", endP[-1])) *--endP = 0;
     return p;
-}
-
-/* Read the candidate's system section without consulting the active INI. */
-static OfferResult _pascal Metadata(char *p, const char *tagP, const char *langP,
-                            const char *platformP)
-{
-    char *nextP, *valueP;
-    word seen = 0, bit, systemSection = 0;
-    OfferResult result = OFFER_OK;
-
-    while (*p) {
-        nextP = strchr(p, '\n');
-        if (!nextP) break;
-        *nextP++ = 0;
-        p = Trim(p);
-        if (*p == '[') {
-            if (systemSection) break;
-            systemSection = SameName(p, "[system]");
-        } else if (systemSection && (valueP = strchr(p, '=')) != 0) {
-            *valueP++ = 0;
-            p = Trim(p);
-            valueP = Trim(valueP);
-            bit = 0;
-            if (SameName(p, "versionTag")) {
-                if (strcmp(valueP, tagP)) return OFFER_INVALID;
-                bit = 1;
-            } else if (SameName(p, "languageTag")) {
-                if (strcmp(valueP, *langP ? langP : "EN")) result = WRONG_LANGUAGE;
-                bit = 2;
-            } else if (SameName(p, "platform")) {
-                if (strcmp(valueP, platformP)) result = WRONG_PLATFORM;
-                bit = 4;
-            }
-            if (seen & bit) return OFFER_INVALID;
-            seen |= bit;
-        }
-        p = nextP;
-    }
-    if (!(seen & 1)) return OFFER_INVALID;
-    if (!(seen & 4)) return NO_PLATFORM;
-    if (!(seen & 2)) return NO_LANGUAGE;
-    return result;
 }
 
 static int _pascal Supported(int hasBox, const char *platformP)
@@ -1082,8 +1040,7 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
 
     ShowStatus(part == GEOS_PART ? @Preparing : @PreparingBox);
     sprintf(treePath, "%s\\%s", stageDir, part == GEOS_PART ? "GEOS" : "BASEBOX");
-    if (FileSize(fileH) <= 256UL * 1024 * 1024 &&
-        !UnzInitUnzDesc(fileH, &zipH) && zipH) {
+    if (!UnzInitUnzDesc(fileH, &zipH) && zipH) {
         if (!FileCreateDir(treePath)) {
             ok = ExtractTree(zipH, part, packageP->tag, &result);
         }

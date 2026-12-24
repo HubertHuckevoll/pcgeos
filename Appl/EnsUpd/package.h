@@ -1,5 +1,8 @@
 /* All package paths are relative to the verified HostFS installation root. */
 #define CHUNK 4096
+/* ATTENTION: Limit expansion to 512 MiB per component. Raise this only
+ * after a review of update storage and decompression costs. */
+#define MAX_EXPANDED (512UL * 1024 * 1024)
 #define NEW_FILE (FCF_NATIVE | FILE_CREATE_ONLY | FILE_DENY_RW | FILE_ACCESS_RW)
 /* Include/Internal/fileInt.def defines FFAF_RAW. Retained GEOS files
  * include their headers in the ZIP and must be compared in full. */
@@ -174,14 +177,14 @@ static Boolean _pascal ExtractFile(MemHandle zipH, const char *pathP,
     Boolean ok = FALSE;
 
     if (compareP) {
-        /* HostFS hides the DOS directory header from its directory list. */
-        if (strstr(compareP, "\\@DIRNAME.000")) {
-            FilePushDir();
-            if (FileSetCurrentPathRaw(0, rootPath)) oldH = FileOpen(compareP, READ_FILE);
-            FilePopDir();
-        } else {
-            oldH = FileOpen(compareP, READ_FILE);
-        }
+        /* HostFS hides the DOS directory header. Check and open that file
+         * through the raw root path, in the same directory context. */
+        FilePushDir();
+        if ((!strstr(compareP, "\\@DIRNAME.000") ||
+             FileSetCurrentPathRaw(0, rootPath)) &&
+            !(FileGetAttributes(compareP) & (FA_SUBDIR | FA_LINK)) &&
+            !ThreadGetError()) oldH = FileOpen(compareP, READ_FILE);
+        FilePopDir();
         if (!oldH) return FALSE;
         if (FileSize(oldH) != size) goto done;
     }
@@ -210,17 +213,94 @@ done:
     return ok;
 }
 
-static Boolean _pascal ReadPrefix(const char *nameP)
+/* Create missing parents in private staging. Check each existing directory
+ * before using it. EnterRoot and LockStage verify the first component;
+ * accept its native case or alias. Payload parents must keep their names.
+ * The same check protects retained paths without writes. */
+static Boolean _pascal CheckParents(char *pathP, Boolean directory, Boolean create)
+{
+    char *p = pathP, *nameP = pathP;
+    FileLongName actual;
+    Boolean ok;
+    char saved;
+
+    do {
+        if (*p != '\\' && (*p || !directory)) continue;
+        saved = *p;
+        *p = 0;
+        ok = !(create && Missing(pathP) && FileCreateDir(pathP));
+        if (ok) {
+            ok = (FileGetAttributes(pathP) & (FA_SUBDIR | FA_LINK)) == FA_SUBDIR &&
+                 !ThreadGetError() &&
+                 (nameP == pathP ||
+                  (!FileGetPathExtAttributes(pathP, FEA_NAME, actual, sizeof(actual)) &&
+                   !strcmp(actual, nameP)));
+        }
+        *p = saved;
+        if (!ok) return FALSE;
+        nameP = p + 1;
+    } while (*p++);
+    return TRUE;
+}
+
+/* Read complete lines with the existing I/O buffer. The candidate must
+ * supply each key once in its system section, without an active INI chain.
+ * File size and key positions do not depend on the 4 KiB read size. */
+static OfferResult _pascal Metadata(const char *nameP, const char *tagP,
+                                   const char *langP, const char *platformP)
 {
     FileHandle fileH = FileOpen(nameP, READ_FILE);
-    word len;
+    dword remaining;
+    word amount, i, length = 0, seen = 0, bit, systemSection = 0;
+    char *lineP = ioP + CHUNK, *p, *valueP;
+    OfferResult result = OFFER_OK;
 
-    if (!fileH) return FALSE;
-    len = FileRead(fileH, ioP, CHUNK - 1, FALSE);
+    if (!fileH) return OFFER_INVALID;
+    remaining = FileSize(fileH);
+    while (remaining) {
+        amount = remaining > CHUNK ? CHUNK : (word)remaining;
+        if (FileRead(fileH, ioP, amount, FALSE) != amount) goto invalid;
+        remaining -= amount;
+        for (i = 0; i < amount; i++) {
+            if (!ioP[i]) goto invalid;
+            if (ioP[i] != '\n') {
+                if (length == CHUNK - 1) goto invalid;
+                lineP[length++] = ioP[i];
+                if (remaining || i + 1 < amount) continue;
+            }
+            lineP[length] = 0;
+            length = 0;
+            p = Trim(lineP);
+            if (*p == '[') {
+                systemSection = SameName(p, "[system]");
+            } else if (systemSection && (valueP = strchr(p, '=')) != 0) {
+                *valueP++ = 0;
+                p = Trim(p);
+                valueP = Trim(valueP);
+                bit = 0;
+                if (SameName(p, "versionTag")) {
+                    if (strcmp(valueP, tagP)) goto invalid;
+                    bit = 1;
+                } else if (SameName(p, "languageTag")) {
+                    if (strcmp(valueP, *langP ? langP : "EN")) result = WRONG_LANGUAGE;
+                    bit = 2;
+                } else if (SameName(p, "platform")) {
+                    if (strcmp(valueP, platformP)) result = WRONG_PLATFORM;
+                    bit = 4;
+                }
+                if (seen & bit) goto invalid;
+                seen |= bit;
+            }
+        }
+    }
+    if (FileClose(fileH, FALSE) || !(seen & 1)) return OFFER_INVALID;
+    if (!(seen & 4)) return NO_PLATFORM;
+    if (!(seen & 2)) return NO_LANGUAGE;
+    return result;
+
+invalid:
     FileClose(fileH, FALSE);
-    if (!len || len >= CHUNK || memchr(ioP, 0, len)) return FALSE;
-    ioP[len] = 0;
-    return TRUE;
+    return OFFER_INVALID;
 }
 
 static word _pascal RequiredFile(const char *p, word part)
@@ -258,44 +338,52 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
 {
     unz_global_info info;
     unz_file_info item;
-    word i, mode, found = 0, length, prefix, bit;
+    dword i, needed = 0, freeSpace;
+    word mode, found = 0, length, prefix, bit;
     word directories = 0;
     char *p, *endP;
     const char *baseP = part == GEOS_PART ? "FREEGEOS" : "BASEBOX";
     Boolean dir, reuse = FALSE;
-    FileLongName actual;
 
     if (UnzGetGlobalInfo(zipH, &info) || !info.number_entry ||
-        info.number_entry > 4096 || UnzGoToFirstFile(zipH)) return FALSE;
-    /* Count bytes before extraction so a large GFS image advances the bar
-     * as each block is written or compared with a retained version. */
+        UnzGoToFirstFile(zipH)) return FALSE;
+    sprintf(oldPath, "%s\\%s", baseP, tagP);
+    reuse = !Missing(oldPath);
+    if (reuse && !CheckParents(oldPath, TRUE, FALSE)) return FALSE;
+
+    /* Downloads already occupy disk space. Count remaining payload writes;
+     * retained payloads need only empty conflict-detection files and setup.
+     * This is a lower bound: directory metadata and other host writes can
+     * still exhaust space. All write errors use the normal cleanup path. */
     extracted = extractTotal = 0;
     for (i = 0; i < info.number_entry; i++) {
         if (i && UnzGoToNextFile(zipH)) return FALSE;
-        if (UnzGetCurrentFileInfo(zipH, &item, (void*)0, 0,
+        if (UnzGetCurrentFileInfo(zipH, &item, entryName, sizeof(entryName),
                                   (void*)0, 0, (void*)0, 0) ||
-            item.uncompressed_size > 256UL * 1024 * 1024 - extractTotal) return FALSE;
+            !item.size_filename || item.size_filename >= sizeof(entryName) ||
+            strlen(entryName) != item.size_filename ||
+            item.uncompressed_size > MAX_EXPANDED - extractTotal) return FALSE;
         extractTotal += item.uncompressed_size;
+        if ((!reuse && strcmp(entryName, "ENSEMBLE/ENSEMBLE.BAT")) ||
+            !strcmp(entryName, "ENSEMBLE/FREEGEOS/SETUP.BAT") ||
+            !strcmp(entryName, "ENSEMBLE/BASEBOX/setup.sh") ||
+            !strcmp(entryName, "ENSEMBLE/BASEBOX/setup.cmd"))
+            needed += item.uncompressed_size;
     }
-    if (!extractTotal || UnzGoToFirstFile(zipH)) return FALSE;
-    sprintf(oldPath, "%s\\%s", baseP, tagP);
-    reuse = !Missing(oldPath);
-    if (reuse && ((FileGetAttributes(oldPath) & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
-                  ThreadGetError() || FileGetPathExtAttributes(oldPath, FEA_NAME, actual,
-                  sizeof(actual)) || strcmp(actual, tagP))) return FALSE;
+    freeSpace = DiskGetVolumeFreeSpace(FileGetCurrentPath((void*)0, 0));
+    if (ThreadGetError() || needed > freeSpace || !extractTotal ||
+        UnzGoToFirstFile(zipH)) return FALSE;
 
     prefix = strlen(baseP);
     for (i = 0; i < info.number_entry; i++) {
         if (i && UnzGoToNextFile(zipH)) return FALSE;
         if (UnzGetCurrentFileInfo(zipH, &item, entryName, sizeof(entryName),
                                   (void*)0, 0, (void*)0, 0)) return FALSE;
-        if (!item.size_filename || item.size_filename > 150 ||
+        if (!item.size_filename || item.size_filename >= sizeof(entryName) ||
             strlen(entryName) != item.size_filename || item.disk_num_start ||
             item.version_needed >= 45 || (item.flag & ~0x080eUL) ||
             (item.compression_method != 0 && item.compression_method != 8) ||
             (!item.compression_method && item.compressed_size != item.uncompressed_size) ||
-            item.uncompressed_size > 128UL * 1024 * 1024 ||
-            item.compressed_size > 256UL * 1024 * 1024 ||
             strncmp(entryName, "ENSEMBLE/", 9)) return FALSE;
         if (item.uncompressed_size > extractTotal - extracted) return FALSE;
         length = (word)item.size_filename;
@@ -351,13 +439,14 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
         if (part == GEOS_PART && SameName(endP, "SETUP\\ACTIVATE\\ENSEMBLE.BAT"))
             return FALSE;
+        if (strlen(treePath) + 1 + strlen(endP) >= sizeof(stagePath) ||
+            strlen(baseP) + 1 + strlen(tagP) + 1 + strlen(endP) >= sizeof(oldPath))
+            return FALSE;
         sprintf(stagePath, "%s\\%s", treePath, endP);
         sprintf(oldPath, "%s\\%s\\%s", baseP, tagP, endP);
-        if (dir) {
-            if (FileCreateDir(stagePath)) return FALSE;
-            if (reuse && ((FileGetAttributes(oldPath) & (FA_SUBDIR | FA_LINK)) != FA_SUBDIR ||
-                          ThreadGetError())) return FALSE;
-        } else {
+        if (!CheckParents(stagePath, dir, TRUE) ||
+            (reuse && !CheckParents(oldPath, dir, FALSE))) return FALSE;
+        if (!dir) {
             if (!ExtractFile(zipH, stagePath, reuse ? oldPath : (void*)0,
                              item.uncompressed_size)) return FALSE;
             if (item.uncompressed_size) found |= RequiredFile(endP, part);
@@ -367,8 +456,7 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         if (found != 2047) return FALSE;
         if (reuse) sprintf(oldPath, "FREEGEOS\\%s", tagP);
         sprintf(stagePath, "%s\\BOOT\\NET.INI", reuse ? oldPath : treePath);
-        if (!ReadPrefix(stagePath)) return FALSE;
-        *resultP = Metadata(ioP, tagP, language, platform);
+        *resultP = Metadata(stagePath, tagP, language, platform);
         if (*resultP != OFFER_OK) return FALSE;
     } else if (found != 1023) return FALSE;
 
