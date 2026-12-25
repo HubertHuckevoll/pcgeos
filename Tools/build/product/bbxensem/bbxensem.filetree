@@ -56,7 +56,12 @@ DIR (ENVAR(layoutCoreRoot)) {
 
 		DIR (shared) {
 			# shared token db seed intentionally remains read-only
-			Tools/build/product/bbxensem/Images/{dbcs}/TOKEN_DA.000 GFS LOCALPC
+			GERMAN {
+				Tools/build/product/bbxensem/Images/german/TOKEN_DA.000 GFS LOCALPC
+			}
+			ENGLISH {
+				Tools/build/product/bbxensem/Images/TOKEN_DA.000 GFS LOCALPC
+			}
 		}
 		DIR (sounds) {
 			# do we need these sounds?  out for now - jfh
