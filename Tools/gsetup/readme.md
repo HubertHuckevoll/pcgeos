@@ -11,7 +11,10 @@ Setup runs its versioned GSETUP.EXE without a mode for first installation,
 or with ACTIVATE when GEOS.INI or GEOSEC.INI exists. If GFS.INI exists
 without either user INI, setup stops to protect user data.
 
-GSetup checks the required bootstrap files before it starts setup.
+GSetup checks the same 19 bootstrap payload files as EnsUpd and Packaging
+before it starts setup. Each must be a nonempty regular file. The set
+includes VERSION.TXT and all filesystem drivers in the supplied BOOT
+bundle. GSetup selects EC or NC filenames; the ZIP validators require NC.
 The permanent launcher checks GEOSSETUP=1, GFS.INI and its loader before
 it deletes SETUP.BAT. Failure keeps setup for retry. Normal startup runs
 the loader directly, without GSetup or a distribution search. /SETUP skips

@@ -303,7 +303,8 @@ invalid:
     return OFFER_INVALID;
 }
 
-static word _pascal RequiredFile(const char *p, word part)
+/* Keep the NC payload list equal to GSetup and packaging requirements. */
+static dword _pascal RequiredFile(const char *p, word part)
 {
     if (part == GEOS_PART) {
         if (!strcmp(p, "GSETUP.EXE")) return 1;
@@ -315,6 +316,16 @@ static word _pascal RequiredFile(const char *p, word part)
         if (!strcmp(p, "BOOT\\SYSTEM\\GEOS.GEO")) return 64;
         if (!strcmp(p, "SETUP\\ACTIVATE\\LOADER.EXE")) return 128;
         if (!strcmp(p, "SETUP\\ACTIVATE\\VERSION.TXT")) return 512;
+        if (!strcmp(p, "BOOT\\SYSTEM\\HOSTIF.GEO")) return 0x00000800UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\NTFAT.GEO")) return 0x00001000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\MS4.GEO")) return 0x00002000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\MSLF.GEO")) return 0x00004000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\DRI.GEO")) return 0x00008000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\CDROM.GEO")) return 0x00010000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\MSNET.GEO")) return 0x00020000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\OS2.GEO")) return 0x00040000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\MEGAFILE.GEO")) return 0x00080000UL;
+        if (!strcmp(p, "BOOT\\SYSTEM\\FS\\HOSTFS.GEO")) return 0x00100000UL;
     } else {
         if (!strcmp(p, "ensemble-run.sh")) return 16;
         if (!strcmp(p, "ensemble-run.cmd")) return 32;
@@ -338,8 +349,8 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
 {
     unz_global_info info;
     unz_file_info item;
-    dword i, needed = 0, freeSpace;
-    word mode, found = 0, length, prefix, bit;
+    dword i, needed = 0, freeSpace, found = 0, bit;
+    word mode, length, prefix;
     word directories = 0;
     char *p, *endP;
     const char *baseP = part == GEOS_PART ? "FREEGEOS" : "BASEBOX";
@@ -453,7 +464,8 @@ static Boolean _pascal ExtractTree(MemHandle zipH, word part, const char *tagP,
         }
     }
     if (part == GEOS_PART) {
-        if (found != 2047) return FALSE;
+        /* Require 19 payload files, the DOS launcher and supplied setup. */
+        if (found != 0x001fffffUL) return FALSE;
         if (reuse) sprintf(oldPath, "FREEGEOS\\%s", tagP);
         sprintf(stagePath, "%s\\BOOT\\NET.INI", reuse ? oldPath : treePath);
         *resultP = Metadata(stagePath, tagP, language, platform);

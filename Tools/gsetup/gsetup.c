@@ -128,7 +128,8 @@ removeTemp:
     return 1;
 }
 
-/* Check the required distribution files before setup changes the root. */
+/* Check nonempty bootstrap files before setup changes the root.
+ * Keep the NC list equal to EnsUpd and packaging bootstrap requirements. */
 static int _pascal CheckDistribution(const char *dirP)
 {
     static const char *files[] = {
@@ -139,10 +140,12 @@ static int _pascal CheckDistribution(const char *dirP)
         "\\BOOT\\SYSTEM\\FS\\NTFAT%s.GEO", "\\BOOT\\SYSTEM\\FS\\MS4%s.GEO",
         "\\BOOT\\SYSTEM\\FS\\MSLF%s.GEO", "\\BOOT\\SYSTEM\\FS\\DRI%s.GEO",
         "\\BOOT\\SYSTEM\\FS\\CDROM%s.GEO", "\\BOOT\\SYSTEM\\FS\\MSNET%s.GEO",
-        "\\BOOT\\SYSTEM\\FS\\OS2%s.GEO", "\\BOOT\\SYSTEM\\FS\\HOSTFS%s.GEO"
+        "\\BOOT\\SYSTEM\\FS\\OS2%s.GEO", "\\BOOT\\SYSTEM\\FS\\HOSTFS%s.GEO",
+        "\\SETUP\\ACTIVATE\\VERSION.TXT"
     };
+    FILE *fileP;
     unsigned i, length, attr;
-    int ec;
+    int ec, failed;
 
     if (!_fullpath(ownPath, dirP, sizeof(ownPath)) || !UpperDosPath(ownPath))
         return 0;
@@ -154,7 +157,12 @@ static int _pascal CheckDistribution(const char *dirP)
     ec = access(ownPath, 0) != 0;
     for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
         sprintf(ownPath + length, files[i], ec ? "EC" : "");
-        if (_dos_getfileattr(ownPath, &attr) || (attr & _A_SUBDIR)) return 0;
+        if (_dos_getfileattr(ownPath, &attr) ||
+            (attr & (_A_SUBDIR | _A_VOLID))) return 0;
+        fileP = fopen(ownPath, "rb");
+        if (!fileP) return 0;
+        failed = fgetc(fileP) == EOF;
+        if (fclose(fileP) || failed) return 0;
     }
     return 1;
 }
