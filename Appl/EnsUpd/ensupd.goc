@@ -1186,6 +1186,12 @@ finish:
     canInstall = EnterRoot();
     pending = canInstall && PendingUpdate();
     FilePopDir();
+    /* SDK targets have no packaged host launchers. Stop before contacting
+     * the service, so automatic checks cannot open an update window. */
+    if (!canInstall) {
+        error = @NeedLaunch;
+        goto done;
+    }
     if (pending) {
         error = @Pending;
         goto done;
@@ -1202,10 +1208,7 @@ finish:
     changed = UpdateParts(&offer, geoTag, hasBox ? boxTag : (void*)0);
     if (*offer.geo.tag) ServerTag(changed);
     else if (error == @Failed || error == @Invalid) Label(@GeoServer, error);
-    if (changed && error == NullOptr) {
-        if (canInstall) available = changed;
-        else error = @NeedLaunch;
-    }
+    if (changed && error == NullOptr) available = changed;
 done:
     if (error != NullOptr && (!silent || changed)) ShowStatus(error);
     if (silent) {
