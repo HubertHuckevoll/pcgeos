@@ -1063,12 +1063,11 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
  ***********************************************************************/
 @method UpdateProcessClass, MSG_EU_INSTALL
 {
-    word selected = available;
-    Boolean prepared = FALSE;
+    word selected = available, part;
+    Boolean prepared = FALSE, cleaned = TRUE;
     MemHandle bufferH = 0;
-    FileHandle geoH = 0, boxH = 0, lockH = 0;
-    char *boxNameP = (void*)0;
-    Boolean cleaned = TRUE, downloaded;
+    FileHandle fileH = 0, lockH = 0;
+    const Package *packageP;
 
     if (!(selected & GEOS_PART)) goto finish;
     ShowStatus(NullOptr);
@@ -1098,34 +1097,34 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
     }
 
     stagedParts = 0;
-    bufferH = MemAlloc(CHUNK * 2 + sizeof(PathName), HF_DYNAMIC, HAF_ZERO_INIT);
+    bufferH = MemAlloc(CHUNK * 2, HF_DYNAMIC, HAF_ZERO_INIT);
     if (!bufferH || !LoadHTTP()) {
         ShowStatus(@CannotStart);
         goto done;
     }
     ioP = MemLock(bufferH);
-    boxNameP = ioP + CHUNK * 2;
     phaseWidth = selected == (GEOS_PART | BOX_PART) ? 24 : 48;
     phaseStart = lastValue = 0;
     @call ProgressBar::MSG_GEN_VALUE_SET_INTEGER_VALUE(0, FALSE);
     @call ProgressBar::MSG_GEN_SET_USABLE(VUM_NOW);
 
-    /* Download all ZIPs before creating any version directory. The buffer
-     * handle gives both requests a unique token until cleanup. */
-    @call UpdateApp::MSG_EU_DOWNLOAD_MODE(bufferH);
-    geoH = DownloadPackage(GEOS_PART, &offer.geo, tempName);
-    downloaded = geoH != 0;
-    if (downloaded && !cancelled && (selected & BOX_PART)) {
-        boxH = DownloadPackage(BOX_PART, &offer.box, boxNameP);
-        downloaded = boxH != 0;
+    /* Keep one ZIP at a time. The buffer handle is the abort token for
+     * each download; wait for its removal before extraction or cleanup. */
+    for (part = GEOS_PART; part <= BOX_PART; part <<= 1) {
+        if (!(selected & part)) continue;
+        packageP = part == GEOS_PART ? &offer.geo : &offer.box;
+        @call UpdateApp::MSG_EU_DOWNLOAD_MODE(bufferH);
+        fileH = DownloadPackage(part, packageP, tempName);
+        @call UpdateApp::MSG_EU_DOWNLOAD_MODE(NullHandle);
+        if (cancelled || !fileH) goto done;
+        if (!Prepare(part, packageP, fileH)) goto done;
+        cleaned = RemoveDownload(fileH, tempName);
+        fileH = 0;
+        if (!cleaned) {
+            ShowStatus(@CleanupError);
+            goto done;
+        }
     }
-    @call UpdateApp::MSG_EU_DOWNLOAD_MODE(NullHandle);
-    if (cancelled || !downloaded) goto done;
-
-    if (!Prepare(GEOS_PART, &offer.geo, geoH)) goto done;
-    cleaned = RemoveDownload(geoH, tempName);
-    geoH = 0;
-    if (boxH && !Prepare(BOX_PART, &offer.box, boxH)) goto done;
     if (CommitUpdate(selected)) {
         SetProgress(100);
         prepared = TRUE;
@@ -1136,10 +1135,7 @@ static Boolean _pascal Prepare(word part, const Package *packageP, FileHandle fi
     }
 done:
     if (lockH && !Missing(stageDir) && !RemoveStage(stageDir, 0)) cleaned = FALSE;
-    if (boxNameP) {
-        if (geoH || *tempName) cleaned = RemoveDownload(geoH, tempName);
-        if (!RemoveDownload(boxH, boxNameP)) cleaned = FALSE;
-    }
+    if (bufferH && !RemoveDownload(fileH, tempName)) cleaned = FALSE;
     if (httpH) GeodeFreeLibrary(httpH);
     httpH = 0;
     if (bufferH) MemFree(bufferH);
