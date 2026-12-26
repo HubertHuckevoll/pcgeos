@@ -25,6 +25,30 @@ errors. The distribution setup checks ERRORLEVEL immediately and sets
 GEOSSETUP=1 only after success. It never deletes itself. The old /START
 mode and UPDATE.BAT protocol are removed.
 
+/COPY stages a primary GEOS.INI or GEOSEC.INI in the current root until
+all reads, writes and both stream closes succeed. A failed first copy
+leaves the INI absent, so the next start retries installation. Other copy
+destinations use direct writes. The generated install script copies its
+user INI last, before activation.
+
+An explicit INSTALL can replace an existing user INI after confirmation.
+The copy preserves its attributes and refuses a read-only file or directory.
+It renames the old INI to a unique backup before publishing the new one.
+A publication error restores the backup. If restoration fails, the error
+reports the retained backup name. Temporary-file or backup cleanup errors
+also report the remaining filename and return failure.
+
+ATTENTION: Replacement uses separate DOS renames. This does not provide
+automatic recovery from power loss between those renames. Keep the
+reported backup for recovery; a wider recovery protocol is a separate task.
+
+Run python3 Tools/gsetup/Test/copyini.py from the repository root with
+WATCOM and the Watcom compilers in the environment. The test compiles the
+production copy function for the host and simulates DOS I/O failures.
+It runs the production copy-script generator to check INI-last order
+and checks setup retry routing statically. It starts neither an emulator
+nor PC/GEOS.
+
 See [the component contract](../../../pcgeos-tools/GeoPulse/DistributionSetup.md)
 for the ZIP layout, host setup and joint publication through SETUP.NEW.
 

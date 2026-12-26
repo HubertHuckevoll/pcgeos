@@ -40,27 +40,92 @@ static int _pascal UpperDosPath(char *pathP);
 static int _pascal CreateTempFile(char *pathP, int *fileHP);
 static int _pascal WriteGfsIni(const char *iniNameP);
 
-/* DOS COPY does not reliably set ERRORLEVEL. Check all writes and close. */
+/***********************************************************************
+ * FUNCTION: CopyFile
+ * DESCRIPTION: Check copy errors and publish primary user INI files only
+ *              after the complete copy succeeds. Setup uses their presence
+ *              to select activation instead of first installation.
+ ***********************************************************************/
 static int _pascal CopyFile(const char *fromP, const char *toP)
 {
     FILE *inP, *outP;
-    unsigned n;
-    int failed;
+    const char *nameP, *pathP;
+    unsigned n, attributes = 0, error;
+    int failed, ini, haveOld = 0, fileH;
 
     printf("Copying %s\n", toP);
+    nameP = toP;
+    for (pathP = toP; *pathP; pathP++) {
+        if (*pathP == '\\' || *pathP == '/' || *pathP == ':') nameP = pathP + 1;
+    }
+    ini = !stricmp(nameP, "GEOS.INI") || !stricmp(nameP, "GEOSEC.INI");
+    if (ini) {
+        if (!_fullpath(ownPath, toP, sizeof(ownPath)) ||
+            !_fullpath(bootPath, nameP, sizeof(bootPath))) return 1;
+        ini = !stricmp(ownPath, bootPath);
+    }
+
     inP = fopen(fromP, "rb");
     if (!inP) return 1;
-    outP = fopen(toP, "wb");
-    if (!outP) {
-        fclose(inP);
-        return 1;
+    if (ini) {
+        /* These buffers are free in the /COPY process. Keep both names
+         * on the destination volume and never truncate the old INI. */
+        *cwdPath = *comspecPath = '\0';
+        error = _dos_getfileattr(toP, &attributes);
+        haveOld = error == 0;
+        if ((error && error != 2) ||
+            (haveOld && (attributes & (_A_RDONLY | _A_SUBDIR)))) goto closeInput;
+        if (!CreateTempFile(cwdPath, &fileH)) {
+            *cwdPath = '\0';
+            goto closeInput;
+        }
+        outP = fdopen(fileH, "wb");
+        if (!outP) (void)_dos_close(fileH);
+    } else {
+        outP = fopen(toP, "wb");
     }
+    if (!outP) goto closeInput;
+
     while ((n = fread(gfsText, 1, sizeof(gfsText), inP)) != 0) {
         if (fwrite(gfsText, 1, n, outP) != n) break;
     }
     failed = n || ferror(inP);
-    fclose(inP);
-    return fclose(outP) || failed;
+    if (fclose(inP)) failed = 1;
+    if (fclose(outP)) failed = 1;
+    if (!ini) return failed;
+    if (failed) goto removeTemp;
+
+    if (haveOld) {
+        if (_dos_setfileattr(cwdPath, attributes)) goto removeTemp;
+        if (!CreateTempFile(comspecPath, &fileH)) goto removeTemp;
+        error = _dos_close(fileH);
+        if (remove(comspecPath)) {
+            fprintf(stderr, "ERROR: Cannot remove INI temporary file %s.\r\n",
+                    comspecPath);
+            goto removeTemp;
+        }
+        if (error || rename(toP, comspecPath)) goto removeTemp;
+    }
+    if (rename(cwdPath, toP)) {
+        if (haveOld && rename(comspecPath, toP)) {
+            fprintf(stderr, "ERROR: Previous %s is saved as %s.\r\n",
+                    toP, comspecPath);
+        }
+        goto removeTemp;
+    }
+    if (haveOld && remove(comspecPath)) {
+        fprintf(stderr, "ERROR: Cannot remove INI backup %s.\r\n", comspecPath);
+        return 1;
+    }
+    return 0;
+
+closeInput:
+    (void)fclose(inP);
+removeTemp:
+    if (ini && *cwdPath && remove(cwdPath)) {
+        fprintf(stderr, "ERROR: Cannot remove INI temporary file %s.\r\n", cwdPath);
+    }
+    return 1;
 }
 
 /* Check the required distribution files before setup changes the root. */
