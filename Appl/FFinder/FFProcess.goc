@@ -72,6 +72,8 @@ void UpdateUIForSearchEnd(void);
 void InitializeFFSearchResultList(void);
 Boolean _pascal IsStringMatched(const char *fileName, const char *searchText);
 Boolean CheckDOSFileType(TCHAR *ext, GeodeToken *token);
+static void _pascal SetListMode(SearchMode mode);
+static void _pascal UpdateResultCount(void);
 static DiskHandle _pascal GetSearchFolder(char *pathP);
 static Boolean _pascal BuildResultPath(char *bufferP, DiskHandle diskH,
                                      const char *pathP, const char *nameP);
@@ -186,7 +188,7 @@ UnlockStrings(void)
 void UpdateUIForSearchStart()
 {
     stopSearchFlag = FALSE;
-    searchMode = SEARCH_IN_PROGRESS;
+    SetListMode(SEARCH_IN_PROGRESS);
     LockStrings();
     @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@SearchStr), VUM_NOW);
     UnlockStrings();
@@ -194,13 +196,24 @@ void UpdateUIForSearchStart()
     @call FFOptionScreen::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFSearchTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFStopTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
-    @call FFShowSearchResult::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
-    @call FFMostRecent::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
-    // @call FFOpenTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
-    @call FFinderApp::MSG_GEN_APPLICATION_MARK_BUSY();
 }
 
-void UpdateUIForSearchEnd()
+/* Both tabs use the list. Only a file search changes the search controls. */
+static void _pascal SetListMode(SearchMode mode)
+{
+    searchMode = mode;
+    if (mode == SEARCH_END) {
+        @call FFShowSearchResult::MSG_GEN_SET_ENABLED(VUM_NOW);
+        @call FFMostRecent::MSG_GEN_SET_ENABLED(VUM_NOW);
+        @call FFinderApp::MSG_GEN_APPLICATION_MARK_NOT_BUSY();
+    } else {
+        @call FFShowSearchResult::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+        @call FFMostRecent::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+        @call FFinderApp::MSG_GEN_APPLICATION_MARK_BUSY();
+    }
+}
+
+static void _pascal UpdateResultCount(void)
 {
     TCHAR *statusP;
     MemHandle statusH;
@@ -222,20 +235,21 @@ void UpdateUIForSearchEnd()
         }
     }
     UnlockStrings();
+}
 
+void UpdateUIForSearchEnd()
+{
+    UpdateResultCount();
     @call FFStopTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     stopSearchFlag = FALSE;
-    searchMode = SEARCH_END;
-    if (@call FFViewSelection::MSG_GEN_ITEM_GROUP_GET_SELECTION() == 0) {
-        @call FFOptionScreen::MSG_GEN_SET_ENABLED(VUM_NOW);
-        @call FFSearchText::MSG_GEN_SET_ENABLED(VUM_NOW);
-        if (@call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE()) {
-            @call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
-        }
+    @call FFOptionScreen::MSG_GEN_SET_ENABLED(VUM_NOW);
+    @call FFSearchText::MSG_GEN_SET_ENABLED(VUM_NOW);
+    if (@call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE()) {
+        @call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
+    } else {
+        @call FFSearchTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     }
-    @call FFShowSearchResult::MSG_GEN_SET_ENABLED(VUM_NOW);
-    @call FFMostRecent::MSG_GEN_SET_ENABLED(VUM_NOW);
-    @call FFinderApp::MSG_GEN_APPLICATION_MARK_NOT_BUSY();
+    SetListMode(SEARCH_END);
 }
 
 /***********************************************************************
@@ -397,7 +411,8 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
 	/*
 	*  Update UI.
 	*/
-	UpdateUIForSearchEnd();
+    UpdateResultCount();
+    SetListMode(SEARCH_END);
 
 	return;
 } /* End of MSG_FFP_DISPLAY_RECENT_OPEN_FILES */
@@ -1479,7 +1494,7 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_FIND_FILES
 {
-    if (searchMode == SEARCH_IN_PROGRESS) return;
+    if (searchMode != SEARCH_END || g_whichListDisplay != WLD_SEARCH) return;
 
     UpdateUIForSearchStart();
     @call FFViewSelection::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(0, FALSE);
@@ -1524,46 +1539,22 @@ void InitializeFFSearchResultList(void)
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_DISPLAY_RECENT_OPEN_FILES
 {
-    if (searchMode == SEARCH_IN_PROGRESS) return;
+    if (searchMode != SEARCH_END) return;
 
-    if (selection == 0)
-	{
-		//
-		//  Show the previously searched result, if any.
-		//
-		g_whichListDisplay = WLD_SEARCH;
+    if (selection == 0 && g_whichListDisplay != WLD_SEARCH) {
+        g_whichListDisplay = WLD_SEARCH;
+        @call RecentsGroup::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+        @call FFSearchResult::MSG_FFRL_RESTORE_LIST();
+        UpdateResultCount();
+        @call FFGroup::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+    } else if (selection == 1 && g_whichListDisplay != WLD_RECENT) {
+        g_whichListDisplay = WLD_RECENT;
+        @call FFGroup::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
+        /* Save empty lists too. The search text and count belong to Search. */
+        @call FFSearchResult::MSG_FFRL_SAVE_LIST();
+        @call RecentsGroup::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
 
-    	@call RecentsGroup::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-
-		@call FFSearchResult::MSG_FFRL_RESTORE_LIST();
-
-		@call FFOptionScreen::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_APP_QUEUE);
-		@call FFSearchText::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_APP_QUEUE);
-
-		@call FFGroup::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-
-		return;
-	}
-    else if (selection == 1)
-	{
-		//
-		//  Show the recently opened files
-		//
-		g_whichListDisplay = WLD_RECENT;
-
-    	@call FFGroup::MSG_GEN_SET_NOT_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-
-		if (searchResultCnt)
-		{
-			@call FFSearchResult::MSG_FFRL_SAVE_LIST();
-			@call FFOptionScreen::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_APP_QUEUE);
-			@call FFSearchText::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_APP_QUEUE);
-		}
-		@call RecentsGroup::MSG_GEN_SET_USABLE(VUM_DELAYED_VIA_APP_QUEUE);
-
-		InitializeFFSearchResultList();
-
-        UpdateUIForSearchStart();
+        SetListMode(RECENT_IN_PROGRESS);
         @send process::MSG_FFP_DISPLAY_RECENT_OPEN_FILES();
     }
 }  /* End of MSG_FFRL_DISPLAY_RECENT_OPEN_FILES */

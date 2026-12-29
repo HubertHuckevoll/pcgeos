@@ -26,11 +26,12 @@ typedef ByteEnum FilterTypes;
 #define NUM_OF_VISIBLE_RESULT_ITEMS 6
 
 /*
- *  Define the current mode of the search engine.
+ *  Define the current activity of the shared result list.
  */
 typedef ByteEnum SearchMode;
 #define SEARCH_END         0
 #define SEARCH_IN_PROGRESS 1
+#define RECENT_IN_PROGRESS 2
 
 typedef ByteEnum FileSelectType;
 #define SEARCH_IN_DOCUMENT         0
