@@ -1226,17 +1226,11 @@ CheckDOSFileType(TCHAR *ext, GeodeToken *token)
  *         jfh		 01/22/00    added the search vs recent code
  ***************************************************************/
 void
-OpenDocumentFile(ResultEntry *entry, Boolean app,
-		 char *FFRL_fullPath, GeodeToken token)
+OpenDocumentFile(ResultEntry *entry, Boolean app, GeodeToken token)
 {
     ThreadHandle newThread;
     MemHandle launchHan;
     AppLaunchBlock  *launchBlock;
-    StandardPath pathToken;
-    char fullPath[MAX_FILE_DIR_LEN], resolved[MAX_FILE_DIR_LEN],
-	*endOfPath, *finalPath, safe;
-    FileAttrs attr;
-    word len, zero;
 
     /*
      *  Now launch the application.
@@ -1255,57 +1249,12 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
 	strcpy(launchBlock->ALB_dataFile,
 	       ((char*)entry)+sizeof(ResultEntry)+entry->RE_pathSize);
 
-    zero = sizeof(ResultEntry) + entry->RE_pathSize;
-    safe = ((char*)entry)[zero];
-
-    if (entry->RE_pathToken == SP_TOP ||
-	entry->RE_pathToken == SP_NOT_STANDARD_PATH) {
-
-	endOfPath = fullPath;
-	((char*)entry)[zero] = '\0';
-	FileConstructFullPath(&endOfPath, MAX_FILE_DIR_LEN,
-			      entry->RE_pathToken,
-			      ((char*)entry)+sizeof(ResultEntry), TRUE);
-	((char*)entry)[zero] = safe;
-	strcat(fullPath, "\\");
-	strcat(fullPath,
-	       ((char*)entry) + sizeof(ResultEntry) + entry->RE_pathSize);
-	endOfPath = resolved;
-	FileResolveStandardPath(&endOfPath, MAX_FILE_DIR_LEN,
-				fullPath,
-				FRSPF_ADD_DRIVE_NAME, &attr);
-	finalPath = resolved;
-	pathToken = FileParseStandardPath(0, (const char **) &finalPath);
-  if (g_whichListDisplay == WLD_SEARCH) {
-  /* don't do this for recent docs */
-	finalPath[0] = '\0';
-	endOfPath = strstr(resolved, FFRL_fullPath);
-	if (endOfPath) {
-	    len = strlen(endOfPath);
-	    strcpy(launchBlock->ALB_path, endOfPath+len);
-	}
-	else
-	    strcpy(launchBlock->ALB_path, "");
-   } /* end of WLD_SEARCH if */
-   else  {
-	 /* chop the file name */
-	 len = strlen(finalPath);
-	 finalPath[len - entry->RE_nameSize] = '\0';
-	 strcpy(launchBlock->ALB_path, finalPath);
-	 }
-    }
-    else { /* it isn't SP_TOP or SP_NOT_STANDARD_PATH */
-	((char*)entry)[zero] = '\0';
-	strcpy(launchBlock->ALB_path,
-	       ((char*)entry) + sizeof(ResultEntry));
-	((char*)entry)[zero] = safe;
-	pathToken = entry->RE_pathToken;
-    }
-
-
-
-    launchBlock->ALB_diskHandle = pathToken;
-/*		@call FileSelector::MSG_GEN_PATH_GET_DISK_HANDLE(); */
+    /* The launch block accepts the same disk and folder as FileSetCurrentPath.
+     * Keep the folder tail for SP_TOP and for physical disks. */
+    memcpy(launchBlock->ALB_path, (char *)entry + sizeof(ResultEntry),
+           entry->RE_pathSize);
+    launchBlock->ALB_path[entry->RE_pathSize] = '\0';
+    launchBlock->ALB_diskHandle = entry->RE_pathToken;
     launchBlock->ALB_launchFlags = ALF_OVERRIDE_MULTIPLE_INSTANCE;
     launchBlock->ALB_appRef.AIR_fileName[0] = '\0';
     launchBlock->ALB_appRef.AIR_stateFile[0] = '\0';
@@ -1387,7 +1336,7 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
         /* GFS can return an empty creator token without an error.
          * Use the extension association when no application token is present. */
         if (!ferror && token.GT_chars[0]) {
-	    OpenDocumentFile(entry, app, @self->FFRL_fullPath, token);
+	    OpenDocumentFile(entry, app, token);
 	}
 	else {
 	    /*
@@ -1396,7 +1345,7 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
             extP = strrchr(((char*)entry) + sizeof(ResultEntry) +
                            entry->RE_pathSize, '.');
             if (extP && CheckDOSFileType(extP + 1, &token)) {
-		OpenDocumentFile(entry, FALSE, @self->FFRL_fullPath, token);
+		OpenDocumentFile(entry, FALSE, token);
 	    } else {
 		UserStandardDialogOptr(NULL,
 				       NULL,
