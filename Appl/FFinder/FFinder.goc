@@ -82,6 +82,7 @@
 @object GenInteractionClass TabHolder = {
     GI_comp = @FFViewSelection, @TabGroup;
 
+    HINT_MINIMUM_SIZE = { SST_AVG_CHAR_WIDTHS | 70, 0, 0 };
     HINT_MINIMIZE_CHILD_SPACING;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
@@ -143,13 +144,14 @@
 }
 
 @object GenInteractionClass FFWhatGroup = {
-    GI_visMoniker = "Search For:";
+    GI_visMoniker = "Search For ... ";
     GI_comp = @FFSearchText;
 
     HINT_DRAW_IN_BOX;
     HINT_TOOLBOX;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_PLACE_MONIKER_TO_LEFT;
 }
 
 
@@ -168,13 +170,14 @@
 }
 
 @object GenInteractionClass FFWhereGroup = {
-    GI_visMoniker = "In:";
+    GI_visMoniker = "In ... ";
     GI_comp = @FFLocationItemGroup, @FFDriveRow, @FFCurrentPath;
 
     HINT_DRAW_IN_BOX;
     HINT_TOOLBOX;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_PLACE_MONIKER_TO_LEFT;
 }
 
 /*---------------------------------------------------------------------*/
