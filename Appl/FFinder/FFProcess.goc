@@ -725,7 +725,7 @@ done:
 	char*			finalPath;
 	char*			docPath;
 	ResultEntry		*entry;
-	word			itemSize, zero, cnt, len;
+	word			itemSize, zero, cnt, len, rootLength;
 	FileAttrs 		attr;
 	DiskHandle 		diskh;
 
@@ -796,12 +796,14 @@ done:
 		*  Now we only show the path below the current path in file
 		*  selector(if search), or Document, Desktop, or A:(if Recent)
 		*/
-		endOfPath = strstr(finalPath, @self->FFRL_fullPath);
 		if (g_whichListDisplay == WLD_SEARCH)
 		{
-			if (endOfPath)
+			rootLength = strlen(@self->FFRL_fullPath);
+			if (rootLength &&
+			    !LocalCmpStringsNoCase(finalPath, @self->FFRL_fullPath, rootLength) &&
+			    (@self->FFRL_fullPath[rootLength - 1] == '\\' || finalPath[rootLength] == '\\'))
 			{
-				len = strlen(@self->FFRL_fullPath);
+				len = rootLength;
 			}
 			else if ((len = strlen(finalPath)) > 60)
 			{
@@ -842,6 +844,8 @@ done:
 				len = 0;
 			}
 		} /* end of WLD_RECENT */
+
+		if (len && finalPath[len] == '\\') len++;
 
 		if (entry->RE_fileType & FA_SUBDIR)
 		{
@@ -895,7 +899,7 @@ done:
 
 		// the C version of UserCreateIconTextMoniker expects the icon moniker in an LMEM-Heap
 		moniker = UserCreateIconTextMoniker(
-			(optr)(finalPath + len + 1),
+			(optr)(finalPath + len),
 			iconMoniker,
 			OptrToHandle(oself),
 			7,
