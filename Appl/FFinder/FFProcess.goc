@@ -33,8 +33,6 @@
 #include <Ansi/stdlib.h>
 #include <Ansi/string.h>
 #include <Ansi/stdio.h>
-
-#define SEARCH_FOLDER_BUFFER_SIZE (PATH_BUFFER_SIZE + FILE_LONGNAME_BUFFER_SIZE)
 @start ICONMONIKERRESOURCE, data;
 @include "Art/mkrFile.goh"
 @include "Art/mkrFolder.goh"
@@ -72,7 +70,6 @@ void UpdateUIForSearchEnd(void);
 void InitializeFFSearchResultList(void);
 Boolean _pascal IsStringMatched(const char *fileName, const char *searchText);
 Boolean CheckDOSFileType(TCHAR *ext, GeodeToken *token);
-static DiskHandle _pascal GetSearchFolder(char *pathP);
 static Boolean _pascal BuildResultPath(char *bufferP, DiskHandle diskH,
                                      const char *pathP, const char *nameP);
 
@@ -262,11 +259,11 @@ void UpdateUIForSearchEnd()
     MemHandle searchH = NullHandle, pathH = NullHandle;
     char *searchP, *pathP, *lastP, *inputP;
     TextReference text;
-    dword length;
+    dword selection, length;
     DiskHandle diskH;
 
     searchH = MemAlloc(MAX_INPUT_LEN + 3, HF_DYNAMIC, HAF_ZERO_INIT);
-    pathH = MemAlloc(SEARCH_FOLDER_BUFFER_SIZE, HF_DYNAMIC, HAF_ZERO_INIT);
+    pathH = MemAlloc(PATH_BUFFER_SIZE, HF_DYNAMIC, HAF_ZERO_INIT);
     if (!searchH || !pathH) goto done;
 
     searchP = MemLock(searchH);
@@ -286,8 +283,17 @@ void UpdateUIForSearchEnd()
     if (lastP[-1] != '*') *lastP++ = '*';
     *lastP = '\0';
 
-    diskH = GetSearchFolder(pathP);
-    if (!diskH) goto done;
+    selection = @call FileSelector::MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(pathP);
+    diskH = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(selection);
+    if (!diskH || ((word)selection & GFSEF_ERROR)) goto done;
+
+    /* The selector uses a trailing dot to select the current folder. */
+    lastP = strrchr(pathP, '\\');
+    if (lastP && lastP[1] == '.' && !lastP[2]) {
+        if (lastP == pathP || lastP[-1] == ':') lastP++;
+        *lastP = '\0';
+    }
+    if (!*pathP) strcpy(pathP, "\\");
 
     if (searchResultCnt) {
         @call FFSearchResult::MSG_FFRL_CLEAN_LIST();
@@ -301,32 +307,6 @@ done:
     UpdateUIForSearchEnd();
 } /* End of MSG_FFP_FIND_FILES */
 
-
-static DiskHandle _pascal GetSearchFolder(char *pathP)
-{
-    dword selection;
-    DiskHandle diskH;
-    char *lastP;
-
-    *pathP = '\0';
-    selection = @call FileSelector::MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(pathP);
-    diskH = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(selection);
-
-    /* With no selection, the selector returns an empty selection path. */
-    if (!*pathP || !diskH || ((word)selection & GFSEF_ERROR)) {
-        if (@call FileSelector::MSG_GEN_PATH_GET(pathP, PATH_BUFFER_SIZE)) return 0;
-        diskH = @call FileSelector::MSG_GEN_PATH_GET_DISK_HANDLE();
-    }
-
-    /* A trailing dot selects the current folder. Keep the root separator. */
-    lastP = strrchr(pathP, '\\');
-    if (lastP && lastP[1] == '.' && !lastP[2]) {
-        if (lastP == pathP || lastP[-1] == ':') lastP++;
-        *lastP = '\0';
-    }
-    if (!*pathP && !(diskH & DISK_IS_STD_PATH_MASK)) strcpy(pathP, "\\");
-    return diskH;
-}
 
 /***********************************************************************
  *	MSG_FFP_DISPLAY_RECENT_OPEN_FILES for FFinderProcessClass
@@ -586,12 +566,17 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
  ***********************************************************************/
 @method FilterFileSelectorClass, MSG_FFS_UPDATE_UI_CURRENT_PATH
 {
-    char relativePath[SEARCH_FOLDER_BUFFER_SIZE];
-    char fullPath[MAX_FILE_DIR_LEN];
-    DiskHandle pathToken;
-    word len;
+	char			relativePath[PATH_BUFFER_SIZE] = {0};
+    char 			fullPath[MAX_FILE_DIR_LEN] = {0};
+    dword 			dhandleAndFlags;
+    DiskHandle 		pathToken;
+	word			len = 0;
 
-    pathToken = GetSearchFolder(relativePath);
+	/*
+     *  Get the standard path token and relative path.
+     */
+    dhandleAndFlags = @call self::MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(relativePath);
+    pathToken = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(dhandleAndFlags);
     BuildResultPath(fullPath, pathToken, relativePath, "");
 
 	/*
@@ -740,7 +725,7 @@ done:
 	char*			finalPath;
 	char*			docPath;
 	ResultEntry		*entry;
-	word			itemSize, zero, cnt, len, rootLength;
+	word			itemSize, zero, cnt, len;
 	FileAttrs 		attr;
 	DiskHandle 		diskh;
 
@@ -811,14 +796,12 @@ done:
 		*  Now we only show the path below the current path in file
 		*  selector(if search), or Document, Desktop, or A:(if Recent)
 		*/
+		endOfPath = strstr(finalPath, @self->FFRL_fullPath);
 		if (g_whichListDisplay == WLD_SEARCH)
 		{
-			rootLength = strlen(@self->FFRL_fullPath);
-			if (rootLength &&
-			    !LocalCmpStringsNoCase(finalPath, @self->FFRL_fullPath, rootLength) &&
-			    (@self->FFRL_fullPath[rootLength - 1] == '\\' || finalPath[rootLength] == '\\'))
+			if (endOfPath)
 			{
-				len = rootLength;
+				len = strlen(@self->FFRL_fullPath);
 			}
 			else if ((len = strlen(finalPath)) > 60)
 			{
@@ -859,8 +842,6 @@ done:
 				len = 0;
 			}
 		} /* end of WLD_RECENT */
-
-		if (len && finalPath[len] == '\\') len++;
 
 		if (entry->RE_fileType & FA_SUBDIR)
 		{
@@ -913,6 +894,7 @@ done:
 		}
 
 		// the C version of UserCreateIconTextMoniker expects the icon moniker in an LMEM-Heap
+		if (finalPath[len] == '\\') len++;
 		moniker = UserCreateIconTextMoniker(
 			(optr)(finalPath + len),
 			iconMoniker,
@@ -1495,14 +1477,19 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
 }
 
 
-void InitializeFFSearchResultList(void)
-{
-    DiskHandle pathToken;
-    char fullPath[MAX_FILE_DIR_LEN], relativePath[SEARCH_FOLDER_BUFFER_SIZE];
-
-    pathToken = GetSearchFolder(relativePath);
+void InitializeFFSearchResultList(void) {
+    dword dhandle;
+    StandardPath pathToken;
+    char fullPath[MAX_FILE_DIR_LEN], relativePath[PATH_BUFFER_SIZE];
+    /*
+     *  Store the current search-in directory.
+     */
+    dhandle = @call FileSelector::
+	MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(relativePath);
+    pathToken = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(dhandle);
     BuildResultPath(fullPath, pathToken, relativePath, "");
     @call FFSearchResult::MSG_FFRL_STORE_CURRENT_PATH(fullPath);
+    return;
 }
 
 
