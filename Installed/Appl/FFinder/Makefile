@@ -3,11 +3,11 @@
 #
 # If you edit it, you will lose your changes, should it be regenerated.
 #
-GEODE           = FFinder
+GEODE           = ffinder
 ASM_TO_OBJS     =
 UI_TO_RDFS      =
-SRCS            = FFinder.goc FFProcess.goc FFinder.goh FFObjects.goh
-OBJS            = FFinder.obj FFProcess.obj
+SRCS            = FFProcess.goc FFinder.goc FFObjects.goh FFinder.goh
+OBJS            = FFProcess.obj FFinder.obj
 LOBJS           =
 
 SYSMAKEFILE     = geode.mk
