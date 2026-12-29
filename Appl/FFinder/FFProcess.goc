@@ -60,16 +60,18 @@ typedef struct {
 
 
 word searchResultCnt = 0; /* number of items in the search result list. */
-SearchMode searchMode = SEARCH_END;  /* current mode of search engine.  */
-Boolean stopSearchFlag = FALSE;
+volatile SearchMode searchMode = SEARCH_END;  /* current mode of search engine.  */
+volatile Boolean stopSearchFlag = FALSE;
 Boolean FFinderUserIntro = FALSE;
 
 void RecursiveSearch(const char *searchText, DiskHandle token, const char *path);
 void UpdateUIForSearchStart(void);
 void UpdateUIForSearchEnd(void);
 void InitializeFFSearchResultList(void);
-Boolean IsStringMatched(const unsigned char *fileName, const unsigned char *searchText);
+Boolean _pascal IsStringMatched(const char *fileName, const char *searchText);
 Boolean CheckDOSFileType(TCHAR *ext, GeodeToken *token);
+static Boolean _pascal BuildResultPath(char *bufferP, DiskHandle diskH,
+                                     const char *pathP, const char *nameP);
 
 @extern chunk FindStr;
 @extern chunk SearchStr;
@@ -180,6 +182,7 @@ UnlockStrings(void)
 
 void UpdateUIForSearchStart()
 {
+    stopSearchFlag = FALSE;
     searchMode = SEARCH_IN_PROGRESS;
     LockStrings();
     @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@SearchStr), VUM_NOW);
@@ -196,41 +199,40 @@ void UpdateUIForSearchStart()
 
 void UpdateUIForSearchEnd()
 {
-	TCHAR * complete;
-	MemHandle mh;
-	/* update status */
-	if (!searchResultCnt)
-	{
-		LockStrings();
-		@call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@ZeroFoundStr), VUM_NOW);
-		UnlockStrings();
-	}
-	else
-	{
-		LockStrings();
-		mh = MemAlloc ( ( strlen( LMemDeref( @NFoundStr )) + 6 ) * sizeof( TCHAR ), HF_FIXED, 0 );
-		complete = ( TCHAR * ) MemDeref( mh );
-		itoa(searchResultCnt, complete);
-		strcat(complete, LMemDeref(@NFoundStr));
-		UnlockStrings();
-		@call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(complete, VUM_NOW);
-		MemFree(mh);
-		// @call FFOpenTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
-	}
-	/* update UI */
-	if (@call FFViewSelection::MSG_GEN_ITEM_GROUP_GET_SELECTION() == 0)
-	{
-		@call FFOptionScreen::MSG_GEN_SET_ENABLED(VUM_NOW);
-		@call FFSearchText::MSG_GEN_SET_ENABLED(VUM_NOW);
-	}
+    TCHAR *statusP;
+    MemHandle statusH;
 
-/*    @call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW); */
-	@call FFStopTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
-	@call FFShowSearchResult::MSG_GEN_SET_ENABLED(VUM_NOW);
-	@call FFMostRecent::MSG_GEN_SET_ENABLED(VUM_NOW);
-	searchMode = SEARCH_END;
-	stopSearchFlag = FALSE;
-	@call FFinderApp::MSG_GEN_APPLICATION_MARK_NOT_BUSY();
+    LockStrings();
+    if (!searchResultCnt) {
+        @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@ZeroFoundStr), VUM_NOW);
+    } else {
+        statusH = MemAlloc((strlen(LMemDeref(@NFoundStr)) + 6) * sizeof(TCHAR),
+                           HF_FIXED, HAF_ZERO_INIT);
+        if (statusH) {
+            statusP = MemDeref(statusH);
+            itoa(searchResultCnt, statusP);
+            strcat(statusP, LMemDeref(@NFoundStr));
+            @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(statusP, VUM_NOW);
+            MemFree(statusH);
+        } else {
+            @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@FindStr), VUM_NOW);
+        }
+    }
+    UnlockStrings();
+
+    @call FFStopTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    stopSearchFlag = FALSE;
+    searchMode = SEARCH_END;
+    if (@call FFViewSelection::MSG_GEN_ITEM_GROUP_GET_SELECTION() == 0) {
+        @call FFOptionScreen::MSG_GEN_SET_ENABLED(VUM_NOW);
+        @call FFSearchText::MSG_GEN_SET_ENABLED(VUM_NOW);
+        if (@call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE()) {
+            @call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
+        }
+    }
+    @call FFShowSearchResult::MSG_GEN_SET_ENABLED(VUM_NOW);
+    @call FFMostRecent::MSG_GEN_SET_ENABLED(VUM_NOW);
+    @call FFinderApp::MSG_GEN_APPLICATION_MARK_NOT_BUSY();
 }
 
 /***********************************************************************
@@ -254,110 +256,52 @@ void UpdateUIForSearchEnd()
  ***********************************************************************/
 @method FFinderProcessClass, MSG_FFP_FIND_FILES
 {
- char		*searchText, *relativePath;
- char		inputText[PATH_LENGTH + 1];
- dword		dhandleAndFlags;
- DiskHandle	pathToken;
- MemHandle	mem, mem2;
- TCHAR *p;
+    MemHandle searchH = NullHandle, pathH = NullHandle;
+    char *searchP, *pathP, *lastP, *inputP;
+    TextReference text;
+    dword selection, length;
+    DiskHandle diskH;
 
-	/*
-	 *  First, clear any previous search result list.
-	 */
-	if ((mem = MemAlloc(PATH_LENGTH+1, HF_DYNAMIC, HAF_STANDARD_NO_ERR)) == NULL) return;
-	if ((mem2 = MemAlloc(PATH_LENGTH+1, HF_DYNAMIC, HAF_STANDARD_NO_ERR)) == NULL)
-	{
-		MemFree(mem);
-		return;
-	}
+    searchH = MemAlloc(MAX_INPUT_LEN + 3, HF_DYNAMIC, HAF_ZERO_INIT);
+    pathH = MemAlloc(PATH_BUFFER_SIZE, HF_DYNAMIC, HAF_ZERO_INIT);
+    if (!searchH || !pathH) goto done;
 
-	searchText = MemLock(mem);
-	relativePath = MemLock(mem2);
+    searchP = MemLock(searchH);
+    pathP = MemLock(pathH);
+    inputP = searchP + 1;
+    text.TR_type = TRT_POINTER;
+    text.TR_ref.TRU_pointer.TRP_pointer = inputP;
+    length = @call FFSearchText::MSG_VIS_TEXT_GET_TEXT_RANGE(0, text, MAX_INPUT_LEN + 1L, 0L);
+    if (!length || length > MAX_INPUT_LEN) goto done;
 
-	if (searchResultCnt)
-	{
-		@call FFSearchResult::MSG_FFRL_CLEAN_LIST();
-	}
+    *searchP = '*';
+    if (*inputP == '*') searchP = inputP;
+    lastP = inputP + (word)length;
+    if (lastP[-1] != '*') *lastP++ = '*';
+    *lastP = '\0';
 
-	@call FFSearchResult::MSG_FFRL_CLEAN_SAVED_LIST();
+    selection = @call FileSelector::MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(pathP);
+    diskH = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(selection);
+    if (!diskH || ((word)selection & GFSEF_ERROR)) goto done;
 
-	/*
-	*  Get the typed search text from the ui.
-	*/
-	if (@call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE())
-	{
-		searchText[0] = 0;
-		/* pre and append a * if there isn't already one there */
-		@call FFSearchText::MSG_VIS_TEXT_GET_ALL_PTR(inputText);
-		if (inputText[0] != '*')
-		{
-			/* prepend */
-			strcpy(searchText, "*");
-		}
+    /* The selector uses a trailing dot to select the current folder. */
+    lastP = strrchr(pathP, '\\');
+    if (lastP && lastP[1] == '.' && !lastP[2]) {
+        if (lastP == pathP || lastP[-1] == ':') lastP++;
+        *lastP = '\0';
+    }
+    if (!*pathP) strcpy(pathP, "\\");
 
-		strcat(searchText, inputText);
+    if (searchResultCnt) {
+        @call FFSearchResult::MSG_FFRL_CLEAN_LIST();
+    }
+    @call FFSearchResult::MSG_FFRL_CLEAN_SAVED_LIST();
+    RecursiveSearch(searchP, diskH, pathP);
 
-		if (inputText[strlen(inputText) - 1] != '*')
-		{
-			/* append */
-			strcat(searchText, "*");
-		}
-
-		/* if (FFinderUserIntro == TRUE)
-		{
-			//@call FileSelector::MSG_GEN_PATH_GET(relativePath, PATH_LENGTH);
-			//pathToken = @call FileSelector::MSG_GEN_PATH_GET_DISK_HANDLE();
-		}
-		else
-		{*/
-			/*
-			*  Get the DiskHandle and path.
-			*/
-			dhandleAndFlags = @call FileSelector::MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(relativePath);
-			pathToken = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(dhandleAndFlags);
-		//}
-
-		/*
-		* remove the trailing '\.' as it screws up parsing of StandardPaths
-		*/
-		p = strrchr(relativePath, '\\');
-		if (p && (p[1] == '.'))
-		{
-			p[0] = 0;
-		}
-
-		// in disk root directories, MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH returns an empty string,
-		// but we need at least a trailing "\"
-		if (strlen(relativePath) == 0)
-		{
-			strcpy(relativePath, "\\");
-		}
-
-		// FIXME: take me out when done
-		UserStandardDialog(
-			NULL,
-			NULL,
-			NULL,
-			NULL,
-			relativePath,
-			( CDT_ERROR << CDBF_DIALOG_TYPE_OFFSET ) | ( GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET )
-		);
-
-		/*
-		*  Recursively find all matching files and subdirectories
-		*  in the current directory.
-		*/
-		RecursiveSearch(searchText, pathToken, relativePath);
-	} /* end of text in the window if */
-
-	/*
-	*  Update UI.
-	*/
-	UpdateUIForSearchEnd();
-
-	MemFree(mem);
-	MemFree(mem2);
-	return;
+done:
+    if (searchH) MemFree(searchH);
+    if (pathH) MemFree(pathH);
+    UpdateUIForSearchEnd();
 } /* End of MSG_FFP_FIND_FILES */
 
 
@@ -424,8 +368,8 @@ void UpdateUIForSearchEnd()
 		}
 		while ((i != start) && (searchResultCnt < NUM_OF_DOCUMENT_ENTRIES));
 
-		MemFree(mh);
 	}
+	if (mh) MemFree(mh);
 	/*
 	*  Update UI.
 	*/
@@ -619,9 +563,8 @@ void UpdateUIForSearchEnd()
  ***********************************************************************/
 @method FilterFileSelectorClass, MSG_FFS_UPDATE_UI_CURRENT_PATH
 {
-	char			relativePath[MAX_FILE_DIR_LEN] = {0};
+	char			relativePath[PATH_BUFFER_SIZE] = {0};
     char 			fullPath[MAX_FILE_DIR_LEN] = {0};
-	char			*fullPathPtr;
     dword 			dhandleAndFlags;
     DiskHandle 		pathToken;
 	word			len = 0;
@@ -631,14 +574,7 @@ void UpdateUIForSearchEnd()
      */
     dhandleAndFlags = @call self::MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(relativePath);
     pathToken = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(dhandleAndFlags);
-    fullPathPtr = fullPath;
-    FileConstructFullPath(
-		&fullPathPtr,
-    	MAX_FILE_DIR_LEN,
-		pathToken,
-		relativePath,
-		TRUE
-	);
+    BuildResultPath(fullPath, pathToken, relativePath, "");
 
 	/*
 	*  If the length is more than XX characters, we truncate
@@ -683,119 +619,81 @@ void UpdateUIForSearchEnd()
  *					1 to 50 to speed up the process by greatly
  *					reducing the number of accls to FileEnum
  ***********************************************************************/
-void RecursiveSearch(const char *searchText,
-				 DiskHandle pathToken,
-				 const char *relativePath)
+void RecursiveSearch(const char *searchText, DiskHandle pathToken,
+                     const char *relativePath)
 {
-FileEnumParams   *FE_params;   /* FileEnum parameters. */
-MemHandle        mem, mem2, FE_buffer;   /* The return block of enum results.*/
-word             FE_numExtra; /* The number of files found beyond
-				   * what we asked for.               */
-char             *ptr, *subdir;
-Boolean          isMatched;
-word			  numFound, i;
-    /*
-	*  Check if user has clicked STOP searching button.
-	*/
-    if (stopSearchFlag == TRUE)
-	  return;
-    /*
-	*  Allocate memory.
-	*/
-    if ((mem = MemAlloc(PATH_LENGTH+1,
-			HF_DYNAMIC, HAF_STANDARD_NO_ERR)) == NULL)
-	  return;
-    if ((mem2 = MemAlloc(sizeof(FileEnumParams),
-			 HF_DYNAMIC, HAF_STANDARD_NO_ERR)) == NULL) {
-	  MemFree(mem);
-	  return;
-	  }
-    /*
-	*  Set current dir.  Error if return.
-	*/
-    if (FileSetCurrentPath(pathToken, relativePath) == NULL) {
-	  MemFree(mem2);
-	  MemFree(mem);
-	  return;
-	  }
-    /*
-	* Enumerate all types of files in the current directory.
-	*/
-    FE_params = MemLock(mem2);
-    if (FFinderUserIntro)
-	  FE_params->FEP_searchFlags   = FILE_ENUM_ALL_FILE_TYPES;
-    else
-	  FE_params->FEP_searchFlags   = FILE_ENUM_ALL_FILE_TYPES | FESF_DIRS;
-    FE_params->FEP_matchAttrs    = 0;
-    FE_params->FEP_returnAttrs   = (void *)FESRT_NAME_AND_ATTR;
-    FE_params->FEP_returnSize    = MAX_FILE_DIR_LEN;
-    FE_params->FEP_bufSize       = 50;
-    FE_params->FEP_skipCount     = 0;
-    FE_params->FEP_callback      = 0;
-    FE_params->FEP_callbackAttrs = 0;
-    FE_params->FEP_cbData1       = 0;
-    FE_params->FEP_cbData2       = 0;
-    FE_params->FEP_headerSize    = 0;
-    FE_buffer                   = 0;
-    FE_numExtra                 = 1; /* just to start */
-    subdir = (char *)MemLock(mem);
-    while (FE_numExtra) {
-	  numFound = FileEnum(FE_params, &FE_buffer, &FE_numExtra);
-	  for (i = 0; i < numFound; i++) {
-		/*
-		 *  Store and print the file/directory name.
-		 */
-		ptr = MemLock(FE_buffer);
-		ptr += (i * MAX_FILE_DIR_LEN);
-		isMatched = IsStringMatched((ptr+1), (searchText));
-		if (!LocalCmpStringsNoCase((ptr+1), "@ND Directory Information", 0)) {
-		   ; /* do nothing for the link file. */
-		   }
-		else if ((ptr[0] & FA_SUBDIR) && (FFinderUserIntro == TRUE)) {
-		   ; /* do nothing for subdirs in CUI. */
-		   }
-		else if (isMatched) {
-		   /*
-		    *  Found a match.
-		    */
-		   if (@call FFSearchResult::MSG_FFRL_ADD_MONIKER
-				  (searchResultCnt, ptr[0], ptr+1, pathToken, relativePath)
-				   != NO_ERROR_RETURNED)
-			 continue;
-		   @call FFSearchResult::MSG_GEN_DYNAMIC_LIST_ADD_ITEMS(searchResultCnt, 1);
-		   searchResultCnt++;
-		   }
+    FileEnumParams params;
+    MemHandle batchH;
+    FENameAndAttr *entryP;
+    char *subdirP;
+    word numFound, numExtra, index, pathLength, prefixLength;
+    MemHandle subdirH = NullHandle;
 
-		if (ptr[0] & FA_SUBDIR && !(ptr[0] & FA_LINK)) {
-		   /*
-		    *  It's a sub directory.  Recursively search down.
-		    */
-		   strcpy(subdir, relativePath);
-		   strcat(subdir, "\\");
-		   strcat(subdir, ptr+1);
-		   RecursiveSearch(searchText, pathToken, subdir);
-		   /*
-		    *  Set back to the current directory.
-		    */
-		   FileSetCurrentPath(pathToken, relativePath);
-		}
-		FE_params->FEP_skipCount++;
-		/*
-		 *  Check if user has clicked STOP searching button.
-		 */
-		if (stopSearchFlag == TRUE)
-		   break;
-		}  /* end of found a file for loop */
+    if (stopSearchFlag) return;
 
-	  if (FE_buffer) {
-	      MemFree(FE_buffer);
-	  }
-    } /* end of while */
+    FilePushDir();
+    if (!FileSetCurrentPath(pathToken, relativePath)) goto done;
 
-    MemFree(mem2);
-    MemFree(mem);
+    memset(&params, 0, sizeof(params));
+    params.FEP_searchFlags = FFinderUserIntro ? FILE_ENUM_ALL_FILE_TYPES
+                                             : FILE_ENUM_ALL_FILE_DIR_TYPES;
+    params.FEP_returnAttrs = (void *)FESRT_NAME_AND_ATTR;
+    params.FEP_returnSize = sizeof(FENameAndAttr);
+    params.FEP_bufSize = 50;
+    pathLength = strlen(relativePath);
+    prefixLength = pathLength + (pathLength && relativePath[pathLength - 1] != '\\');
 
-    return;
+    do {
+        batchH = NullHandle;
+        numFound = FileEnum(&params, &batchH, &numExtra);
+        if (numFound == (word)-1 || !numFound || !batchH) {
+            if (batchH) MemFree(batchH);
+            break;
+        }
+
+        entryP = MemLock(batchH);
+        for (index = 0; index < numFound && !stopSearchFlag; index++, entryP++) {
+            if (!LocalCmpStringsNoCase(entryP->FENAA_name, "@ND Directory Information", 0)) {
+                continue;
+            }
+
+            if (IsStringMatched(entryP->FENAA_name, searchText) &&
+                @call FFSearchResult::MSG_FFRL_ADD_MONIKER(searchResultCnt,
+                    entryP->FENAA_attr, entryP->FENAA_name, pathToken,
+                    relativePath) == NO_ERROR_RETURNED) {
+                @call FFSearchResult::MSG_GEN_DYNAMIC_LIST_ADD_ITEMS(searchResultCnt, 1);
+                searchResultCnt++;
+            }
+
+            if (!(entryP->FENAA_attr & FA_SUBDIR) ||
+                (entryP->FENAA_attr & FA_LINK) || stopSearchFlag ||
+                prefixLength + strlen(entryP->FENAA_name) > PATH_LENGTH) {
+                continue;
+            }
+
+            if (!subdirH) {
+                subdirH = MemAlloc(PATH_BUFFER_SIZE, HF_DYNAMIC, HAF_ZERO_INIT);
+                if (!subdirH) continue;
+                subdirP = MemLock(subdirH);
+                memcpy(subdirP, relativePath, pathLength);
+                if (prefixLength > pathLength) subdirP[pathLength] = '\\';
+            }
+            strcpy(subdirP + prefixLength, entryP->FENAA_name);
+            RecursiveSearch(searchText, pathToken, subdirP);
+        }
+
+        MemUnlock(batchH);
+        MemFree(batchH);
+
+        /* ATTENTION: FileEnum uses a signed skip counter internally.
+         * Use one enumeration per directory to scan past this limit. */
+        if (numFound > 0x8000U - params.FEP_skipCount) break;
+        params.FEP_skipCount += numFound;
+    } while (numExtra && !stopSearchFlag);
+
+done:
+    if (subdirH) MemFree(subdirH);
+    FilePopDir();
 } /* End of RecursiveSearch */
 
 /***********************************************************************
@@ -819,6 +717,7 @@ word			  numFound, i;
 	char			fullPath[MAX_FILE_DIR_LEN];
 	char			resolved[MAX_FILE_DIR_LEN];
 	char			safe;
+    FileLongName name;
 	char*			endOfPath;
 	char*			finalPath;
 	char*			docPath;
@@ -857,18 +756,16 @@ word			  numFound, i;
 		*/
 		zero = sizeof(ResultEntry) + entry->RE_pathSize;
 		safe = ((char*)entry)[zero];
+        strcpy(name, (char *)entry + zero);
 		((char*)entry)[zero] = '\0';
-		endOfPath = fullPath;
-		FileConstructFullPath(
-			&endOfPath,
-			MAX_FILE_DIR_LEN,
-			entry->RE_pathToken,
-			((char*)entry)+sizeof(ResultEntry), TRUE
-		);
-		((char*)entry)[zero] = safe;
-		strcat(fullPath, "\\");
-		strcat(fullPath,
-		((char*)entry) + sizeof(ResultEntry) + entry->RE_pathSize);
+        if (!BuildResultPath(fullPath, entry->RE_pathToken,
+                             (char *)entry + sizeof(ResultEntry),
+                             name)) {
+            ((char *)entry)[zero] = safe;
+            MemUnlock(HandleOf(@ListMoniker));
+            return;
+        }
+        ((char *)entry)[zero] = safe;
 
 		if (entry->RE_pathToken == SP_TOP || entry->RE_pathToken == SP_NOT_STANDARD_PATH)
 		{
@@ -1031,135 +928,117 @@ word			  numFound, i;
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_ADD_MONIKER
 {
-    char *fullPath, *endOfPath, resolved[MAX_FILE_DIR_LEN];
-    ResultEntry *elt;
-    MemHandle mem;
-    word err = 0;
-    StandardPath pathToken;
-    DiskHandle diskh;
+    char *fullPathP, *endP, resolved[MAX_FILE_DIR_LEN];
+    ResultEntry *entryP;
+    MemHandle pathH, listH;
+    word pathLength, nameLength, entrySize, error = ERROR_INSUFFICIENT_MEMORY;
+    LocalMemoryFlags flags;
+    LMemBlockHeader *headerP;
+    StandardPath standardPath;
     FileAttrs attr;
-    Boolean	showRecent = FALSE;
 
-    if ((mem = MemAlloc(PATH_LENGTH+1,
-			HF_DYNAMIC, HAF_STANDARD_NO_ERR)) == NULL)
-	return err;
-    fullPath = MemLock(mem);
+    pathLength = strlen(path);
+    nameLength = strlen(text);
+    if (!nameLength || nameLength >= FILE_LONGNAME_BUFFER_SIZE ||
+        pathLength > PATH_LENGTH) {
+        return ERROR_PATH_NOT_FOUND;
+    }
+
+    pathH = MemAlloc(MAX_FILE_DIR_LEN, HF_DYNAMIC, HAF_ZERO_INIT);
+    if (!pathH) return error;
+    fullPathP = MemLock(pathH);
+
+    if (!BuildResultPath(fullPathP, token, path, text)) {
+        error = ERROR_PATH_NOT_FOUND;
+        goto done;
+    }
+
+    /* Recent entries can refer to files that no longer exist. */
+    if (g_whichListDisplay == WLD_RECENT) {
+        FileGetAttributes(fullPathP);
+        error = ThreadGetError();
+        if (error) goto done;
+
+        endP = resolved;
+        if (FileResolveStandardPath(&endP, MAX_FILE_DIR_LEN, fullPathP,
+                                    FRSPF_ADD_DRIVE_NAME, &attr)) {
+            endP = resolved;
+        } else {
+            endP = fullPathP;
+        }
+        standardPath = FileParseStandardPath(0, (const char **)&endP);
+        if (standardPath != SP_DOCUMENT &&
+            !(standardPath == SP_TOP && strstr(endP, "DESKTOP")) &&
+            !(standardPath == SP_NOT_STANDARD_PATH && endP[0] == 'A')) {
+            error = ERROR_FILE_NOT_FOUND;
+            goto done;
+        }
+    }
+
+    entrySize = sizeof(ResultEntry) + pathLength + nameLength + 1;
+    listH = HandleOf(@ListMoniker);
+    headerP = ObjLockObjBlock(listH);
+    flags = headerP->LMBH_flags;
+    headerP->LMBH_flags |= LMF_RETURN_ERRORS;
 
     if (!@self->FFRL_monikerChunk) {
-	/*
-	 *  Alloc chunk array if not exist.
-	 */
-	ObjLockObjBlock(HandleOf(@ListMoniker));
-
-	@self->FFRL_monikerChunk = ChunkArrayCreate(HandleOf(@ListMoniker),0,0,0);
-	MemUnlock(HandleOf(@ListMoniker));
+        @self->FFRL_monikerChunk = ChunkArrayCreate(listH, 0, 0, 0);
     }
-    /*
-     *  Construct a full path with driver letter.
-     */
-    endOfPath = fullPath;
-    FileConstructFullPath(&endOfPath, MAX_FILE_DIR_LEN, token, path, TRUE);
-    strcat(fullPath, "\\");
-    strcat(fullPath, text);
+    error = ERROR_INSUFFICIENT_MEMORY;
+    /* ATTENTION: Keep the array below 48 KB in the shared LMem block.
+     * Use separate blocks if searches must keep more results. */
+    if (@self->FFRL_monikerChunk &&
+        LMemGetChunkSizeHandles(listH, @self->FFRL_monikerChunk) + entrySize + 2 < 0xc000U) {
+        ChunkArrayAppendHandles(listH, @self->FFRL_monikerChunk, entrySize);
+        /* The C append wrapper does not report allocation errors.
+         * The array count changes only when the append succeeds. */
+        if (ChunkArrayGetCountHandles(listH, @self->FFRL_monikerChunk) == pos + 1) {
+            entryP = ChunkArrayElementToPtr(
+                ConstructOptr(listH, @self->FFRL_monikerChunk), pos, (void*)0);
+            entryP->RE_pathToken = token;
+            entryP->RE_pathSize = pathLength;
+            entryP->RE_nameSize = nameLength;
+            entryP->RE_fileType = type;
+            memcpy((char *)entryP + sizeof(ResultEntry), path, pathLength);
+            strcpy((char *)entryP + sizeof(ResultEntry) + pathLength, text);
+            error = NO_ERROR_RETURNED;
+        }
+    }
+    headerP = MemDeref(listH);
+    if (!(flags & LMF_RETURN_ERRORS)) headerP->LMBH_flags &= ~LMF_RETURN_ERRORS;
+    MemUnlock(listH);
 
-    /*
-     *  If file dones't exist, don't add the moniker
-     */
-    FileGetAttributes(fullPath);
-    err = ThreadGetError();
-    if (err != NO_ERROR_RETURNED)
-	goto freeBlock;
-
-    /*
-     *  If file is not under user document dir, don't add a moniker.
-     */
-/*    endOfPath = resolved;
-    diskh = FileResolveStandardPath(&endOfPath, MAX_FILE_DIR_LEN, fullPath,
-				    FRSPF_ADD_DRIVE_NAME, &attr);
-    if (diskh)
-	endOfPath = resolved;
-    else
-	endOfPath = fullPath;
-    pathToken = FileParseStandardPath(0, &endOfPath);
-    if (pathToken != SP_DOCUMENT)
-	return -1;  /* return an error code */
-/* the above really needs to be...
- *    - if called from search then add the moniker
- *    - if called from recent docs then only add if...
- *		-- in Document or,
- *		-- in DESKTOP or,
- *		-- on drive A.
- *                                           jfh
- */
-  if (g_whichListDisplay == WLD_RECENT) {
-    /* is it in Document? get pathToken*/
-    endOfPath = resolved;
-    diskh = FileResolveStandardPath(&endOfPath, MAX_FILE_DIR_LEN, fullPath,
-				    FRSPF_ADD_DRIVE_NAME, &attr);
-    if (diskh)
-	endOfPath = resolved;
-    else
-	endOfPath = fullPath;
-    pathToken = FileParseStandardPath(0, (const char**) &endOfPath);
-
-    /* is it in doc? */
-    if (pathToken == SP_DOCUMENT) showRecent = TRUE;
-    /* is it in DESKTOP?*/
-    else if (pathToken == SP_TOP) {
-	  /* check for chars DESKTOP */
-	  if (strstr(endOfPath, "DESKTOP"))
-		showRecent = TRUE;
-	  }
-    /* is it on drive A? */
-    else if (pathToken == SP_NOT_STANDARD_PATH) {
-	  /* check for drive A */
-	  if (endOfPath[0] == 'A')
-	     showRecent = TRUE;
-	  }
-
-	if (!showRecent) {
-	   err = -1;    /* return an error code */
-	   goto freeBlock;
-	}
-
-  } /* end of recent docs if */
-
-
-
-
-
-
-    /*
-     *  Display the full path of the file or subdirectory in a moniker.
-     */
-    @call self::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(pos, fullPath);
-    /*
-     *  Store the data(token + tail path) to the chunk array.
-     *  Remember, the first byte is the standard path token.
-     *  the following bytes are the tail path.
-     */
-    ObjLockObjBlock(HandleOf(@ListMoniker));
-
-    elt = ChunkArrayAppendHandles(HandleOf(@ListMoniker),
-				  @self->FFRL_monikerChunk,
-				  sizeof(ResultEntry) +
-				  strlen(path) + strlen(text) + 1);
-/*    EC( ECCheckBounds( elt ); ) */
-    elt->RE_pathToken = token;
-    elt->RE_pathSize = strlen(path);
-    elt->RE_nameSize = strlen(text);
-    elt->RE_fileType = type;
-    strcpy(((char*)elt)+sizeof(ResultEntry), path);
-    strcpy(((char*)elt)+(sizeof(ResultEntry))+(elt->RE_pathSize),
-	   text);
-    MemUnlock(HandleOf(@ListMoniker));
-
-freeBlock:
-    MemFree(mem);
-
-    return err;
+done:
+    MemFree(pathH);
+    return error;
 } /* End of MSG_FFRL_ADD_MONIKER */
 
+
+static Boolean _pascal BuildResultPath(char *bufferP, DiskHandle diskH,
+                                      const char *pathP, const char *nameP)
+{
+    char *endP = bufferP;
+    word separator;
+
+    *bufferP = '\0';
+    if (!diskH) return FALSE;
+    FileConstructFullPath(&endP, MAX_FILE_DIR_LEN, diskH, pathP, TRUE);
+    if (endP <= bufferP || endP >= bufferP + MAX_FILE_DIR_LEN || *endP) {
+        *bufferP = '\0';
+        return FALSE;
+    }
+
+    if (*nameP) {
+        separator = endP[-1] != '\\';
+        if (separator + strlen(nameP) >= MAX_FILE_DIR_LEN - (endP - bufferP)) {
+            *bufferP = '\0';
+            return FALSE;
+        }
+        if (separator) *endP++ = '\\';
+        strcpy(endP, nameP);
+    }
+    return TRUE;
+}
 
 /***********************************************************************
  *		MSG_FFRL_CLEAN_LIST for FFResultListClass
@@ -1580,48 +1459,31 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_FIND_FILES
 {
-    if (searchMode == SEARCH_IN_PROGRESS) {
-	/*
-	 *  The process thread is busy doing the search.  Tell the
-	 *  process thread that we want to stop.  The process thread
-	 *  will update the searchMode when stopped..
-	 */
-	stopSearchFlag = TRUE;
-    }
-    else {
-	/*
-	 *  The process thread isn't doing any search.  We tell the
-	 *  process thread that we want to start a search.
-	 *
-	 *  Update UI to indicate a search starts, and update the
-	 *  searchMode.
-	 */
-	UpdateUIForSearchStart();
-	@call FFViewSelection::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(0,FALSE);
-	@send process::MSG_FFP_FIND_FILES();
-	InitializeFFSearchResultList();
-	/*
-	 *  The process will update UI and the searchMode when
-	 *  the earch is done.
-	 */
+    if (searchMode == SEARCH_IN_PROGRESS) return;
 
-    }
-}  /* End of MSG_FFRL_FIND_FILES */
+    UpdateUIForSearchStart();
+    @call FFViewSelection::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(0, FALSE);
+    InitializeFFSearchResultList();
+    @send process::MSG_FFP_FIND_FILES();
+}
+
+@method FFResultListClass, MSG_FFRL_STOP_SEARCH
+{
+    if (searchMode == SEARCH_IN_PROGRESS) stopSearchFlag = TRUE;
+}
+
 
 void InitializeFFSearchResultList(void) {
     dword dhandle;
     StandardPath pathToken;
-    char *endOfPath, fullPath[MAX_FILE_DIR_LEN], relativePath[MAX_FILE_DIR_LEN];
+    char fullPath[MAX_FILE_DIR_LEN], relativePath[PATH_BUFFER_SIZE];
     /*
      *  Store the current search-in directory.
      */
     dhandle = @call FileSelector::
 	MSG_GEN_FILE_SELECTOR_GET_FULL_SELECTION_PATH(relativePath);
     pathToken = GFS_GET_FULL_SELECTION_PATH_DISK_HANDLE(dhandle);
-    endOfPath = fullPath;
-    FileConstructFullPath(&endOfPath, MAX_FILE_DIR_LEN, pathToken,
-			  relativePath,
-			  TRUE);
+    BuildResultPath(fullPath, pathToken, relativePath, "");
     @call FFSearchResult::MSG_FFRL_STORE_CURRENT_PATH(fullPath);
     return;
 }
@@ -1647,6 +1509,8 @@ void InitializeFFSearchResultList(void) {
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_DISPLAY_RECENT_OPEN_FILES
 {
+    if (searchMode == SEARCH_IN_PROGRESS) return;
+
     if (selection == 0)
 	{
 		//
@@ -1665,7 +1529,7 @@ void InitializeFFSearchResultList(void) {
 
 		return;
 	}
-    else if (selection = 1)
+    else if (selection == 1)
 	{
 		//
 		//  Show the recently opened files
@@ -1684,32 +1548,9 @@ void InitializeFFSearchResultList(void) {
 
 		InitializeFFSearchResultList();
 
-		if (searchMode == SEARCH_IN_PROGRESS)
-		{
-			/*
-			*  The process thread is busy doing the search.  Tell the
-			*  process thread that we want to stop.  The process thread
-			*  will update the searchMode when stopped..
-			*/
-			stopSearchFlag = TRUE;
-		}
-		else
-		{
-			/*
-			*  The process thread isn't doing any search.  We tell the
-			*  process thread that we want to start a search.
-			*
-			*  Update UI to indicate a search starts, and update the
-			*  searchMode.
-			*/
-			UpdateUIForSearchStart();
-			@send process::MSG_FFP_DISPLAY_RECENT_OPEN_FILES();
-			/*
-			*  The process will update UI and the searchMode when
-			*  the earch is done.
-			*/
-		}
-	}
+        UpdateUIForSearchStart();
+        @send process::MSG_FFP_DISPLAY_RECENT_OPEN_FILES();
+    }
 }  /* End of MSG_FFRL_DISPLAY_RECENT_OPEN_FILES */
 
 /***********************************************************************
@@ -1914,72 +1755,29 @@ void InitializeFFSearchResultList(void) {
  *	edwin	3/18/99   	Initial Revision
  *
  ***********************************************************************/
-Boolean IsStringMatched(const unsigned char *string, const unsigned char *pattern)
+Boolean _pascal IsStringMatched(const char *string, const char *pattern)
 {
-    Boolean isMatched = FALSE;
+    const char *starP = (void*)0;
+    const char *retryP = (void*)0;
 
-    while(1) {
-	/*
-	 *  Base case for this recursive function
-	 */
-	if (string == NULL || string[0] == '\0') {
-	    if (pattern == NULL || pattern[0] == '\0')
-		isMatched = TRUE;
-	    else if (pattern[0] == '*' && pattern[1] == '\0')
-		isMatched = TRUE;
-	    else
-		isMatched = FALSE;
-	    break;
-	}
-
-	if (pattern[0] == '*') {
-	    pattern++;
-	    if (pattern[0] == '\0') {
-		isMatched= TRUE;
-	    }
-	    else {
-		while (1) {
-		    isMatched = IsStringMatched(string, pattern);
-		    if (isMatched == FALSE) {
-			string++;
-			if (string[0] == '\0')
-			    return FALSE;
-		    }
-		    else
-			break;
-		}
-	    }
-	    break;
-	}
-	else if (pattern[0] == '?') {
-	    /*  Check single char */
-	    if (string[0] != '\0') {
-		pattern++;
-		string++;
-	    }
-	    else {
-		isMatched = FALSE;
-		break;
-	    }
-	}
-	/*
-	else if (pattern[0] == '[') {
-	    ;
-	}
-	else if (pattern[0] == '\\') {
-	} */
-	else {
-	    if (toupper(pattern[0]) == toupper(string[0])) {
-		pattern++;
-		string++;
-	    }
-	    else {
-		isMatched = FALSE;
-		break;
-	    }
-	}
+    while (*string) {
+        if (*pattern == '*') {
+            starP = ++pattern;
+            retryP = string;
+        } else if (*pattern && (*pattern == '?' ||
+                   !LocalCmpStringsNoCase(string, pattern, 1))) {
+            string++;
+            pattern++;
+        } else if (starP) {
+            pattern = starP;
+            string = ++retryP;
+        } else {
+            return FALSE;
+        }
     }
-    return isMatched;
+
+    while (*pattern == '*') pattern++;
+    return !*pattern;
 }
 
 

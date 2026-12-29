@@ -109,6 +109,7 @@ typedef ByteEnum FileSelectType;
     @message void MSG_FFRL_SAVE_LIST();
     @message void MSG_FFRL_RESTORE_LIST();
     @message void MSG_FFRL_CLEAN_SAVED_LIST();
+    @message void MSG_FFRL_STOP_SEARCH();
     /*
      *  Internal data structure to store all search results.
      *  Used to update the moniker entries in search result list.
