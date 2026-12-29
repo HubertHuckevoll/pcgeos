@@ -157,212 +157,241 @@
 }
 
 @object GenInteractionClass FFWhereGroup = {
-    GI_comp = @FFDriveItemGroup, @FFOptionScreen;
+    GI_comp = @FFLocationItemGroup, @FFDriveRow;
 
     HINT_TOOLBOX;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
-    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemGroupClass FFDriveItemGroup = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED));
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED));
     GI_comp = @DriveA, @DriveB, @DriveC, @DriveD, @DriveE,
                 @DriveF, @DriveG, @DriveH, @DriveI, @DriveJ,
                 @DriveK, @DriveL, @DriveM, @DriveN, @DriveO,
                 @DriveP, @DriveQ, @DriveR, @DriveS, @DriveT,
                 @DriveU, @DriveV, @DriveW, @DriveX, @DriveY,
-                @DriveZ, @DriveDocument, @DriveWorld, @DriveGEOS;
+                @DriveZ;
 
     GIGI_behaviorType = GIGBT_EXCLUSIVE_NONE;
     GIGI_destination = process;
     GIGI_applyMsg = MSG_FFP_SET_FILE_SELECTOR;
 
+    /* Use the available width. Wrap only when the drive buttons do not fit. */
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_DIVIDE_WIDTH_EQUALLY;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
     HINT_ALLOW_CHILDREN_TO_WRAP;
-    HINT_WRAP_AFTER_CHILD_COUNT = 12;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveA = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "A:" ;
     GII_identifier = 0 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveB = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "B:" ;
     GII_identifier = 1 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveC = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "C:" ;
     GII_identifier = 2 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveD = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "D:" ;
     GII_identifier = 3 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveE = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "E:" ;
     GII_identifier = 4 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveF = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "F:" ;
     GII_identifier = 5 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveG = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "G:" ;
     GII_identifier = 6 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveH = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "H:" ;
     GII_identifier = 7 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveI = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "I:" ;
     GII_identifier = 8 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveJ = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "J:" ;
     GII_identifier = 9 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveK = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "K:" ;
     GII_identifier = 10 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveL = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "L:" ;
     GII_identifier = 11 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveM = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "M:" ;
     GII_identifier = 12 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveN = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "N:" ;
     GII_identifier = 13 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveO = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "O:" ;
     GII_identifier = 14 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveP = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "P:" ;
     GII_identifier = 15 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveQ = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "Q:" ;
     GII_identifier = 16 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveR = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "R:" ;
     GII_identifier = 17 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveS = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "S:" ;
     GII_identifier = 18 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveT = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "T:" ;
     GII_identifier = 19 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveU = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "U:" ;
     GII_identifier = 20 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveV = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "V:" ;
     GII_identifier = 21 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveW = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "W:" ;
     GII_identifier = 22 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveX = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "X:" ;
     GII_identifier = 23 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveY = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "Y:" ;
     GII_identifier = 24 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveZ = {
-    GI_attrs = @default & (~(GS_USABLE|GS_ENABLED)) ;
+    GI_states = @default & (~(GS_USABLE|GS_ENABLED)) ;
     GI_visMoniker = "Z:" ;
     GII_identifier = 25 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
@@ -527,6 +556,26 @@
     GI_attrs = @default | GA_READ_ONLY;
     GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
     GTXI_text = "The disk could not be found.  Please insert it in the drive and try again.";
+}
+
+/* Keep GEOS shortcuts above the row with drive shortcuts and Other. */
+@object GenItemGroupClass FFLocationItemGroup = {
+    GI_comp = @DriveDocument, @DriveWorld, @DriveGEOS;
+    GIGI_behaviorType = GIGBT_EXCLUSIVE_NONE;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_FFP_SET_FILE_SELECTOR;
+
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
+}
+
+@object GenInteractionClass FFDriveRow = {
+    GI_comp = @FFDriveItemGroup, @FFOptionScreen;
+
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_TOP_JUSTIFY_CHILDREN;
 }
 
 @end INTERFACE

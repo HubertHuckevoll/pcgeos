@@ -19,3 +19,5 @@
 @extern object FFGroup;
 @extern object RecentsGroup;
 
+@extern object FFLocationItemGroup;
+@extern object FFWhereGroup;
