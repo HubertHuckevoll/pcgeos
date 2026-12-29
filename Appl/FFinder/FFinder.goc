@@ -131,34 +131,47 @@
 @object GenInteractionClass FFGroup = {
     GI_comp = @FFSubGroup, @FFTriggerGroup;
 
-    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 @object GenInteractionClass FFSubGroup = {
-    GI_comp = @FFSearchText, @FFWhereGroup, @FFCurrentPath;
+    GI_comp = @FFWhatGroup, @FFWhereGroup;
 
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_ORIENT_CHILDREN_VERTICALLY;
 }
 
+@object GenInteractionClass FFWhatGroup = {
+    GI_visMoniker = "Search For:";
+    GI_comp = @FFSearchText;
+
+    HINT_DRAW_IN_BOX;
+    HINT_TOOLBOX;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+
+
 /*
  *  User input field for entering the searched text.
  */
+
 @object FFSearchTextClass FFSearchText = {
-    GI_visMoniker = "Search For:";
     GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
     GTXI_maxLength = MAX_INPUT_LEN;
     GTXI_destination = @FFSearchResult;
     GTXI_applyMsg = MSG_FFRL_FIND_FILES;
     HINT_INITIAL_SIZE = { SST_AVG_CHAR_WIDTHS | 20, 0, 0 };
+
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
-    HINT_PLACE_MONIKER_TO_LEFT;
 }
 
 @object GenInteractionClass FFWhereGroup = {
-    GI_comp = @FFLocationItemGroup, @FFDriveRow;
+    GI_visMoniker = "In:";
+    GI_comp = @FFLocationItemGroup, @FFDriveRow, @FFCurrentPath;
 
+    HINT_DRAW_IN_BOX;
     HINT_TOOLBOX;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
     HINT_ORIENT_CHILDREN_VERTICALLY;
@@ -398,18 +411,21 @@
 @object GenItemClass DriveDocument = {
     GI_visMoniker = "DOCUMENT" ;
     GII_identifier = 26 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveWorld = {
     GI_visMoniker = "WORLD" ;
     GII_identifier = 27 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 /*---------------------------------------------------------------------*/
 @object GenItemClass DriveGEOS = {
-    GI_visMoniker = "All Of GEOS" ;
+    GI_visMoniker = "ENSEMBLE" ;
     GII_identifier = 28 ;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
 }
 
 
@@ -420,8 +436,9 @@
 
 @object GenInteractionClass FFOptionScreen =
 {
-    GI_visMoniker = "Other...";
+    GI_visMoniker = "Other";
     GI_comp = @FileSelector, @ChangeLocClose; /* The custom file selector */
+
     GII_visibility = GIV_DIALOG;
 }
 
@@ -438,9 +455,9 @@
 @object GenInteractionClass FFTriggerGroup = {
     GI_comp = @FFSearchTrigger, @FFStopTrigger;
 
-    HINT_DRAW_IN_BOX;
-    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
-    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
 }
 
 @object GenTriggerClass FFSearchTrigger = {
@@ -501,7 +518,7 @@
 
 @object GenTextClass FFStatus = {
     //GI_states = @default & ~GS_USABLE;
-    GI_visMoniker = "Ready";
+    GI_visMoniker = "Ready.";
     GI_attrs = @default | GA_READ_ONLY;
     GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
@@ -560,12 +577,14 @@
 
 /* Keep GEOS shortcuts above the row with drive shortcuts and Other. */
 @object GenItemGroupClass FFLocationItemGroup = {
-    GI_comp = @DriveDocument, @DriveWorld, @DriveGEOS;
+    GI_comp = @DriveGEOS, @DriveWorld, @DriveDocument;
     GIGI_behaviorType = GIGBT_EXCLUSIVE_NONE;
     GIGI_destination = process;
     GIGI_applyMsg = MSG_FFP_SET_FILE_SELECTOR;
 
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_DIVIDE_WIDTH_EQUALLY;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
     HINT_ORIENT_CHILDREN_HORIZONTALLY;
     HINT_DONT_ALLOW_CHILDREN_TO_WRAP;
 }
