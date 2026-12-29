@@ -1075,7 +1075,7 @@ DIR (ENVAR(layoutCoreRoot)) {
 				Tools/build/product/bbxensem/Help/BANKER30.000 GFS LOCALPC
 				# Tools/build/product/bbxensem/Help/BIMHELP.000 GFS
 				# Tools/build/product/bbxensem/Help/GEOCON_h.000 GFS
-				Tools/build/product/bbxensem/Help/FILE_FIN.000 GFS LOCALPC
+				Tools/build/product/bbxensem/Help/FFINDER.000 GFS LOCALPC
 				Tools/build/product/bbxensem/Help/MACRO_RE.000 GFS LOCALPC
 				Tools/build/product/bbxensem/Help/CDPLAYHE.000 GFS LOCALPC
 				Tools/build/product/bbxensem/Help/WEBBOXHE.000 GFS LOCALPC
@@ -1163,7 +1163,7 @@ DIR (ENVAR(layoutCoreRoot)) {
 				Tools/build/product/bbxensem/Help/german/BANKER30.000 GFS LOCALPC
 				# Tools/build/product/bbxensem/Help/german/BIMHELP.000 GFS
 				# Tools/build/product/bbxensem/Help/german/GEOCON_h.000 GFS
-				Tools/build/product/bbxensem/Help/german/FILE_FIN.000 GFS LOCALPC
+				Tools/build/product/bbxensem/Help/german/FFINDER.000 GFS LOCALPC
 				Tools/build/product/bbxensem/Help/german/MACRO_RE.000 GFS LOCALPC
 				Tools/build/product/bbxensem/Help/german/CDPLAYHE.000 GFS LOCALPC
 				Tools/build/product/bbxensem/Help/german/WEBBOXHE.000 GFS LOCALPC
@@ -1711,7 +1711,7 @@ DIR (ENVAR(layoutCoreRoot)) {
 
 		Appl/Breadbox/bbxcd/bbxcd{ec}.geo GFS LOCALPC
 		Appl/Breadbox/DirList/dirlist{ec}.geo GFS LOCALPC
-		Appl/Breadbox/FFind/ffind{ec}.geo GFS LOCALPC
+		Appl/FFinder/ffinder{ec}.geo GFS LOCALPC
 		Appl/WordMat/wordmat{ec}.geo GFS LOCALPC
 
 		Appl/Breadbox/Hinv10/hinv10{ec}.geo GFS LOCALPC

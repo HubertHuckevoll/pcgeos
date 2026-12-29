@@ -160,7 +160,7 @@ minimalSavers	: lol blackhole blank bobbin circles dribble dust \
 minimalTools	: prntscrn
 
 otherEnsemble	: conview reader term tedit geofile dirls  \
-		  graphvwr macror dump perf bim ffind bbxcd webbox \
+		  graphvwr macror dump perf bim ffinder bbxcd webbox \
 		  hinv10 bbg10 vconvert
 #geocon3
 
@@ -1592,6 +1592,10 @@ Installed/Appl/Breadbox/DirList:		ui ansic text spool MAKEAPPL
 bim	: Installed/Appl/Breadbox/BIM
 Installed/Appl/Breadbox/BIM:			ui ansic socket sound extui parentc MAKEAPPL
 
+ffinder	: Installed/Appl/FFinder
+Installed/Appl/FFinder:			ui ansic text MAKEAPPL
+
+# Legacy File Finder. Build this target separately when necessary.
 ffind	: Installed/Appl/Breadbox/FFind
 Installed/Appl/Breadbox/FFind:			ui ansic text MAKEAPPL
 
