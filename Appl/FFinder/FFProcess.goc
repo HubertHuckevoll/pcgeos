@@ -144,7 +144,6 @@ UnlockStrings(void)
 	if (UserGetDefaultUILevel() == UIIL_INTRODUCTORY)
 	{
 		FFinderUserIntro = TRUE;
-		@call FFCurrentPath::MSG_GEN_SET_NOT_USABLE(VUM_NOW);
 		LockStrings();
 		@send FFinderPrimary::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@FindStr), VUM_NOW);
 		UnlockStrings();
@@ -449,14 +448,9 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
 		{
 			sprintf(buf, "%c:\\", selection + 65); // A=65
 			(void) @call FileSelector::MSG_GEN_PATH_SET("\\", SP_TOP); // for whatever reason, the FS sometimes doesn't reset the path properly. this helps.
-			if (@call FileSelector::MSG_GEN_PATH_SET(buf, dh) == FALSE) // false = NO ERROR
-			{
-				@call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
-			}
-			else
-			{
-				@send FFWarning::MSG_GEN_INTERACTION_INITIATE();
-			}
+                        if (@call FileSelector::MSG_GEN_PATH_SET(buf, dh)) {
+                            @send FFWarning::MSG_GEN_INTERACTION_INITIATE();
+                        }
 
 		}
 		else
@@ -481,11 +475,9 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
 				(void) @call FileSelector::MSG_GEN_PATH_SET("\\", SP_TOP);
 			break;
 		}
-    		@call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
 	}
 
 	@call FFDriveItemGroup::MSG_GEN_ITEM_GROUP_SET_NONE_SELECTED(TRUE);
-    @call FFLocationItemGroup::MSG_GEN_ITEM_GROUP_SET_NONE_SELECTED(TRUE);
 	@call FileSelector::MSG_FFS_UPDATE_UI_CURRENT_PATH();
 
 	return;
@@ -606,28 +598,12 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
     char relativePath[SEARCH_FOLDER_BUFFER_SIZE];
     char fullPath[MAX_FILE_DIR_LEN];
     DiskHandle pathToken;
-    word len;
 
     pathToken = GetSearchFolder(relativePath);
     BuildResultPath(fullPath, pathToken, relativePath, "");
 
-	/*
-	*  If the length is more than XX characters, we truncate
-	*  the beginning and prepend "...".
-	*/
-	len = strlen(fullPath);
-    if (len > 33)
-    {
-		len = len - 33;
-		fullPath[len] = C_ELLIPSIS;
-    }
-    else
-		len = 0;
-
-    /*
-     *  Update the current path UI object.
-     */
-	@call FFCurrentPath::MSG_VIS_TEXT_REPLACE_ALL_PTR(fullPath + len, 0);
+    /* The read-only text object wraps the full path to its available width. */
+    @call FFCurrentPath::MSG_VIS_TEXT_REPLACE_ALL_PTR(fullPath, 0);
 
     return;
 } /* End of MSG_FFS_UPDATE_UI_CURRENT_PATH */
@@ -1365,6 +1341,7 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
 @method FFResultListClass, MSG_FFRL_OPEN_DOCUMENT
 {
     char safe;
+    TCHAR *extP;
     ResultEntry *entry;
     word itemSize, zero;
     GeodeToken       token;
@@ -1397,7 +1374,7 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
 					  FEA_CREATOR, &token,
 					  sizeof(GeodeToken));
 
-	if (strncmp(token.GT_chars, "GEOS", 4) == 0) {
+        if (!ferror && strncmp(token.GT_chars, "GEOS", 4) == 0) {
 	    /*  It's a geode executable */
 	    ferror = FileGetPathExtAttributes(((char*)entry) +
 					      sizeof(ResultEntry) +
@@ -1407,16 +1384,18 @@ OpenDocumentFile(ResultEntry *entry, Boolean app,
 	    app = TRUE;
 	}
 
-	if (!ferror) {
+        /* GFS can return an empty creator token without an error.
+         * Use the extension association when no application token is present. */
+        if (!ferror && token.GT_chars[0]) {
 	    OpenDocumentFile(entry, app, @self->FFRL_fullPath, token);
 	}
 	else {
 	    /*
 	     *  Let's check for the extension.
 	     */
-	    TCHAR *ext = strrchr(((char*)entry) + sizeof(ResultEntry) +
-				 entry->RE_pathSize, '.')+1;
-	    if (ext && CheckDOSFileType(ext, &token)) {
+            extP = strrchr(((char*)entry) + sizeof(ResultEntry) +
+                           entry->RE_pathSize, '.');
+            if (extP && CheckDOSFileType(extP + 1, &token)) {
 		OpenDocumentFile(entry, FALSE, @self->FFRL_fullPath, token);
 	    } else {
 		UserStandardDialogOptr(NULL,
