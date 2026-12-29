@@ -10,7 +10,7 @@ tokenid    16431
 
 type appl, process, single
 
-stack 4000
+stack 6000
 
 platform geos201
 
@@ -22,10 +22,17 @@ library geos
 library ui
 library ansic
 library extui
+library color
+library svglib
 
 library giflib
 exempt giflib
 
+library pnglib
+exempt pnglib
+
+library webplib
+exempt webplib
 
 library thumbdb
 library ijgjpeg
@@ -33,6 +40,7 @@ library ijgjpeg
 exempt thumbdb
 exempt extui
 exempt ijgjpeg
+exempt svglib
 
 resource AppResource ui-object
 resource Interface ui-object

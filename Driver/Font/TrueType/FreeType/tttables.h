@@ -38,9 +38,11 @@
     TT_Fixed  version;      /* should be 0x10000 */
     UShort    numTables;    /* number of tables  */
 
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     UShort  searchRange;    /* These parameters are only used  */
     UShort  entrySelector;  /* for a dichotomy search in the   */
     UShort  rangeShift;     /* directory. We ignore them.      */
+#endif
   };
 
   typedef struct TTableDir_  TTableDir;
@@ -52,7 +54,9 @@
   struct  TTableDirEntry_
   {
     ULong  Tag;        /*        table type */
+#ifdef TT_CONFIG_OPTION_SUPPORT_CHECKSUM
     ULong  CheckSum;   /*    table checksum */
+#endif
     ULong  Offset;     /* table file offset */
     ULong  Length;     /*      table length */
   };
@@ -62,15 +66,6 @@
 
 
   /* 'cmap' tables */
-
-  struct  TCMapDir_
-  {
-    UShort  tableVersionNumber;
-    UShort  numCMaps;
-  };
-
-  typedef struct TCMapDir_  TCMapDir;
-  typedef TCMapDir*         PCMapDir;
 
   struct  TCMapDirEntry_
   {
@@ -95,7 +90,9 @@
               maxContours,
               maxCompositePoints,
               maxCompositeContours,
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
               maxZones,
+#endif
               maxTwilightPoints,
               maxStorage,
               maxFunctionDefs,
@@ -183,7 +180,9 @@
 
   struct  TName_Table_
   {
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     UShort     format;
+#endif
     UShort     numNameRecords;
     UShort     storageOffset;
     TNameRec*  names;

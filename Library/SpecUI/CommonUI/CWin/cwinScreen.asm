@@ -25,11 +25,11 @@ ROUTINES:
 
     INT AppCommonFarRet         Answer a generic query or two.
 
-    MTD MSG_SPEC_GUP_QUERY_VIS_PARENT 
+    MTD MSG_SPEC_GUP_QUERY_VIS_PARENT
 				Respond to a query travaeling up the
 				generic composite tree
 
-    MTD MSG_SPEC_VUP_GET_WIN_SIZE_INFO 
+    MTD MSG_SPEC_VUP_GET_WIN_SIZE_INFO
 				Returns margins for use with windows that
 				wish to avoid extending over icon areas in
 				the parent window.  Also size of window
@@ -163,7 +163,7 @@ OLScreenSpecBuild	method dynamic	OLScreenClass, MSG_SPEC_BUILD
 	mov	bx, ds:[di].GSCI_videoDriver
 					; See if video driver to build for
 					; is set up.
-EC <	tst	bx		>	
+EC <	tst	bx		>
 EC <	ERROR_Z	OL_ERROR	>
 
 	push	si
@@ -189,12 +189,270 @@ EC<	call	VisCheckVisAssumption	; Make sure vis data exists >
 					; Children should NOT be geometrically
 					;	managed.
 	or	ds:[di].VCI_geoAttrs, mask VCGA_CUSTOM_MANAGE_CHILDREN
+
+	mov	cx, ds:[LMBH_handle]
+	mov	dx, si
+	mov	bx, MANUFACTURER_ID_GEOWORKS
+	mov	ax, GCNSLT_HOST_NOTIFICATIONS
+	call	GCNListAdd
+
 	ret
 
 OLScreenSpecBuild	endm
 
-
 
+COMMENT @----------------------------------------------------------------------
+
+METHOD:		OLMenuedWinVisUnbuild -- MSG_SPEC_UNBUILD
+		for OLMenuedWinClass
+
+DESCRIPTION:	Visibly unbuilds & destroys a menued window
+
+PASS:		*ds:si 	- instance data
+		es     	- segment of MetaClass
+		di 	- MSG_SPEC_UNBUILD
+
+RETURN:		nothing
+
+DESTROYED:	ax, bx, cx, dx, si, di, ds, es, bp
+
+REGISTER/STACK USAGE:
+
+PSEUDO CODE/STRATEGY:
+
+KNOWN BUGS/SIDE EFFECTS/CAVEATS/IDEAS:
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	Doug	1/90		Initial version
+
+------------------------------------------------------------------------------@
+
+OLScreenSpecUnbuild	method dynamic OLScreenClass,
+						MSG_SPEC_UNBUILD
+
+	mov	cx, ds:[LMBH_handle]
+	mov	dx, si
+	mov	bx, MANUFACTURER_ID_GEOWORKS
+	mov	ax, GCNSLT_HOST_NOTIFICATIONS
+	call	GCNListRemove
+
+	mov	di, offset OLScreenClass
+	GOTO	ObjCallSuperNoLock
+
+OLScreenSpecUnbuild	endm
+
+
+
+COMMENT @%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+		OLScreenNotify
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+SYNOPSIS:	Notification that a GWNT_HARD_ICON_BAR_FUNCTION or
+		GWNT_STARTUP_INDEXED_APP has occurred - do a
+		NukeExpressMenu.
+
+CALLED BY:	MSG_META_NOTIFY, MSG_META_NOTIFY_WITH_DATA_BLOCK
+
+PASS:		*ds:si	= OLApplicationClass object
+		ds:di	= OLApplicationClass instance data
+		es 	= segment of OLApplicationClass
+		ax	= MSG_META_NOTIFY, MSG_META_NOTIFY_WITH_DATA_BLOCK
+
+		cx	= ManufacturerId
+		dx	= NotificationType
+		bp	= data
+
+RETURN:		nothing
+
+ALLOWED TO DESTROY:
+		ax, cx, dx, bp
+		bx, si, di, ds, es
+
+SIDE EFFECTS:
+
+PSEUDO CODE/STRATEGY:
+
+REVISION HISTORY:
+	Name	Date		Description
+	----	----		-----------
+	brianc	3/22/93  	Initial version
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%@
+idata	segment
+global screenWidth:word
+global screenHeight:word
+idata	ends
+
+OLScreenNotify	method	dynamic	OLScreenClass, MSG_META_NOTIFY
+	;
+	; Handle only host display-size changes here; pass all other
+	; notifications to the superclass beyond the inline resize code.
+	;
+	cmp	cx, MANUFACTURER_ID_GEOWORKS
+LONG 	jne	callSuper
+	cmp	dx, GWNT_HOST_DISPLAY_SIZE_CHANGE
+LONG	jne	callSuper
+
+	push 	si, ds, di
+	; set the video mode again
+	mov	di, ds:[si]
+	add	di, ds:[di].Gen_offset
+	mov	bx, ds:[di].GSCI_videoDriver
+
+	; get driver strategy
+	push	bx
+	call	GeodeInfoDriver		; ds:si = DriverInfoStruct
+
+	push    ax,bx,cx,dx,si,di,bp,es
+	mov	di, DR_VID_HIDEPTR
+	call	ds:[si].DIS_strategy
+	pop  	ax,bx,cx,dx,si,di,bp,es
+
+	; call update escape function
+	mov	di, VID_ESC_UPDATE_DEVICE
+	call	ds:[si].DIS_strategy
+
+	; update screen coordinates
+	pop	bx
+	pop	si, ds, di
+
+	push	si
+	push	ds
+					; Get info about driver
+	call	GeodeInfoDriver		; puts structure in ds:si
+
+	mov	cx, ds:[si].VDI_pageW	; x size
+	mov	dx, ds:[si].VDI_pageH	; y size
+
+	push	ds
+	mov	ax, segment screenWidth
+	mov	ds, ax
+	mov	ds:[screenWidth], cx
+	mov	ds:[screenHeight], dx
+	pop	ds
+
+	pop	ds
+	pop	si
+
+	mov	ax, MSG_VIS_SET_SIZE
+	call	ObjCallInstanceNoLock
+
+	;
+	; record a message
+	;
+	push	ax, cx, dx, di, bx, bp
+	push	si
+	mov	bx, segment GenFieldClass
+	mov	si, offset GenFieldClass
+	mov	di, mask MF_RECORD
+	mov	ax, MSG_VIS_SET_SIZE
+	call	ObjMessage
+	pop	si
+
+	;
+	; send it to all our children
+	;
+	push	cx
+	mov	cx, di				;cx <- recorded message
+	mov	ax, MSG_VIS_SEND_TO_CHILDREN
+	call	ObjCallInstanceNoLock
+	pop	cx
+	pop	ax, cx, dx, di, bx, bp
+
+	push	ax, cx, dx, di, bx, bp
+	push	si
+	mov	bx, segment GenFieldClass
+	mov	si, offset GenFieldClass
+	mov	ax, MSG_VIS_MARK_INVALID
+	mov	cl, mask VOF_IMAGE_INVALID or mask VOF_WINDOW_INVALID or mask VOF_IMAGE_UPDATE_PATH or mask VOF_GEOMETRY_INVALID or mask VOF_GEO_UPDATE_PATH
+	mov	dl, VUM_DELAYED_VIA_UI_QUEUE
+	mov	di, mask MF_RECORD
+	call	ObjMessage
+	pop	si
+
+	;
+	; send it to all our children
+	;
+	push	cx
+	mov	cx, di				;cx <- recorded message
+	mov	ax, MSG_VIS_SEND_TO_CHILDREN
+	call	ObjCallInstanceNoLock
+	pop	cx
+	pop	ax, cx, dx, di, bx, bp
+
+	push	ax, cx, dx, di, bx, bp
+	mov	ax, MSG_META_NOTIFY
+	mov	cx, MANUFACTURER_ID_GEOWORKS
+	mov	dx, GWNT_HOST_SCREEN_FIELD_SIZE_CHANGE
+	mov	di, mask MF_RECORD
+	call	ObjMessage
+
+	; Send it to the GCN list
+	mov	bx, MANUFACTURER_ID_GEOWORKS
+	mov	ax, GCNSLT_HOST_NOTIFICATIONS
+	mov	cx, di		; event handle
+	clr	dx, bp		; no additional block sent
+				; not set status flag
+	call	GCNListSend
+	pop	ax, cx, dx, di, bx, bp
+
+	mov	ax, MSG_VIS_MARK_INVALID
+	mov	cl, mask VOF_IMAGE_INVALID or mask VOF_WINDOW_INVALID or mask VOF_IMAGE_UPDATE_PATH
+	mov	dl, VUM_NOW
+	call	ObjCallInstanceNoLock
+
+	mov	di, ds:[si]
+	add	di, ds:[di].Gen_offset
+	mov	ax, ds:[di].GSCI_videoDriver
+	mov	di, ds:[si]
+	add	di, ds:[di].Vis_offset
+	mov	bx, ds:[di].VCI_window
+	mov	cx, 0
+	mov	dx, 0
+	;ax	- handle of driver for window
+	;bx	- handle of window on which mouse moves
+	;cx	- x coordinate of pointer in window
+	;dx	- y coordinate of pointer in window
+	call	ImSetPtrWin
+
+	;
+	; if there is a mouse driver, make the pointer visible
+	;
+	mov	ax, GDDT_MOUSE
+	call	GeodeGetDefaultDriver
+	tst	ax
+	jz	done				; no mouse driver, no pointer
+
+
+	push 	si, ds, di
+	mov	di, ds:[si]
+	add	di, ds:[di].Gen_offset
+	mov	bx, ds:[di].GSCI_videoDriver
+
+	; get driver strategy
+	call	GeodeInfoDriver		; ds:si = DriverInfoStruct
+
+	push    ax,bx,cx,dx,si,di,bp
+	mov	di, DR_VID_SHOWPTR
+	call	ds:[si].DIS_strategy
+	mov	di, DR_VID_SHOWPTR
+	call	ds:[si].DIS_strategy
+	pop    ax,bx,cx,dx,si,di,bp
+	pop 	si, ds, di
+
+done:
+
+
+callSuper:
+	mov	di, offset OLScreenClass
+	GOTO	ObjCallSuperNoLock
+
+OLScreenNotify	endm
+
+
+
 COMMENT @----------------------------------------------------------------------
 
 METHOD:		OLScreenOpenWin -- MSG_VIS_OPEN_WIN for OLScreenClass
@@ -241,7 +499,7 @@ OLScreenOpenWin	method dynamic	OLScreenClass, MSG_VIS_OPEN_WIN
 
 	tst	ds:[di].VCI_window	; already have a window?
 	jnz	GSOW_90			; if so, can't open a new one
-	
+
 				; Get bounds of window
 	push	si				; just saving this reg, not
 						; passing to WinOpen...
@@ -383,13 +641,13 @@ CALLED BY:	MSG_SPEC_GUP_QUERY
 PASS:		*ds:si	= instance data
 		cx	= query type (GenQueryType or SpecGenQueryType)
 RETURN:		carry	= set if acknowledged, clear if not
-DESTROYED:	
+DESTROYED:
 
 PSEUDO CODE/STRATEGY:
-		
+
 
 KNOWN BUGS/SIDE EFFECTS/IDEAS:
-		
+
 
 REVISION HISTORY:
 	Name	Date		Description
@@ -464,10 +722,10 @@ REVISION HISTORY:
 
 ------------------------------------------------------------------------------@
 
-OLScreenGupQueryVisParent	method	dynamic OLScreenClass, 
+OLScreenGupQueryVisParent	method	dynamic OLScreenClass,
 					MSG_SPEC_GUP_QUERY_VIS_PARENT
 	; Return our OD, in cx:dx, & window handle in bp, for ALL requests.
-	; We're the window of last resort, if no one else wants to be a 
+	; We're the window of last resort, if no one else wants to be a
 	; parent.
 	;
 	mov	cx, ds:[LMBH_handle]
@@ -480,7 +738,7 @@ OLScreenGupQueryVisParent	endm
 
 COMMENT @----------------------------------------------------------------------
 
-METHOD:		OLScreenGetWinSizeInfo -- 
+METHOD:		OLScreenGetWinSizeInfo --
 		MSG_SPEC_VUP_GET_WIN_SIZE_INFO for OLScreenClass
 
 DESCRIPTION:	Returns margins for use with windows that wish to avoid
@@ -496,7 +754,7 @@ RETURN:		cx, dx  - size of window area
 		bp high - margins to the right edge of object
 		ax, cx, dx - destroyed
 
-ALLOWED TO DESTROY:	
+ALLOWED TO DESTROY:
 		bx, si, di, ds, es
 
 REGISTER/STACK USAGE:
@@ -516,7 +774,7 @@ REVISION HISTORY:
 OLScreenGetWinSizeInfo	method dynamic	OLScreenClass, \
 				MSG_SPEC_VUP_GET_WIN_SIZE_INFO
 	call	VisGetSize		;return current size
-	
+
 	;return margin info in bp - is used for staggered windows which
 	;want to extend ALMOST to their parent's limits - so that they don't
 	;cover the icon area, etc.

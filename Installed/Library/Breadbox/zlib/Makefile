@@ -6,15 +6,15 @@
 GEODE           = zlib
 ASM_TO_OBJS     =
 UI_TO_RDFS      =
-SRCS            = INFFAST.c CRC32.c INFLATE.c INFTREES.c INFBLOCK.c\
-                  INFCODES.c ZUTIL.c INFUTIL.c GZIO.c UNCOMPR.c ADLER32.c\
-                  TREES.c DEFLATE.c COMPRESS.c inffixed.h infutil.h\
-                  deflate.h zutil.h inffast.h inftrees.h infcodes.h trees.h\
-                  infblock.h
-OBJS            = INFFAST.obj CRC32.obj INFLATE.obj INFTREES.obj\
-                  INFBLOCK.obj INFCODES.obj ZUTIL.obj INFUTIL.obj GZIO.obj\
-                  UNCOMPR.obj ADLER32.obj TREES.obj DEFLATE.obj\
-                  COMPRESS.obj
+SRCS            = INFLATE.c DEFLATE.c CRC32.c DEFMATCH.c TREES.c INFTREES.c\
+                  ADLER32.c GZWRITE.c DEFSTORE.c GZCOMMON.c ZUTIL.c\
+                  INFCODES.c ZMEMORY.c DEFTREE.c zinternalconfig.h\
+                  zmemory.h deflate.h zdflush.h zinfread.h zutil.h\
+                  zinflate.h zdtree.h trees.h inffixed.h zgzip.h zdbits.h
+OBJS            = INFLATE.obj DEFLATE.obj CRC32.obj DEFMATCH.obj TREES.obj\
+                  INFTREES.obj ADLER32.obj GZWRITE.obj DEFSTORE.obj\
+                  GZCOMMON.obj ZUTIL.obj INFCODES.obj ZMEMORY.obj\
+                  DEFTREE.obj
 LOBJS           =
 LIBOBJ          = $(DEVEL_DIR)/Include/$(GEODE).ldf
 LIBNAME         = zlib

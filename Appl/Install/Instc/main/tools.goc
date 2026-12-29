@@ -1,5 +1,5 @@
 /**************************************************************************
- *	GEODE-File fr
+ *	GEODE-File fï¿½r
  *
  *	Beschreibung	Universelles Installationsprogramm
  *			Creator
@@ -76,11 +76,92 @@ extern void UpdateDocumentUI(void);
 		*/
 	}
 
+/* ---------------------------------------------------------------------
+ * SmartTextClass - handles clipboard operations
+ * --------------------------------------------------------------------- */
+
+@classdecl SmartTextClass;
+
+/*
+ * Do not copy empty text to clipboard (will overwrite existing clipboard data)
+ */
+Boolean GetNumSelectedCharactres(optr textObj) {
+VisTextRange	vtr;
+      @call textObj::MSG_VIS_TEXT_GET_SELECTION_RANGE(&vtr);
+      return vtr.VTR_end - vtr.VTR_start;
+}
+
+@method SmartTextClass, MSG_META_CLIPBOARD_COPY {
+    if ( 0 == GetNumSelectedCharactres(oself) ) return;
+    @callsuper();
+}
+
+@method SmartTextClass, MSG_META_CLIPBOARD_CUT {
+    if ( 0 == GetNumSelectedCharactres(oself) ) return;
+    @callsuper();
+}
+
+/* ---------------------------------------------------------------------
+ * ICApplicationClass - monitor cliboard related keyboard keys
+ * --------------------------------------------------------------------- */
+
+@classdecl ICApplicationClass;
+
+/*--------------------- MSG_META_KBD_CHAR ---------------------
+ *  Purpose:	See if Ctrl-C, Ctrl-V or Ctrl-X is pressed
+ *		and send the associated clipboard messages to 
+ *		the focus object
+ *  Parameters: void ( word character, word flags, word state )
+ *	character:	Low byte:  ASCII code (if high byte = 0)
+ *				   Control code  (if high byte = 0xFF)
+ *	flags:		High byte: ShiftState 	SS_xxxx
+ *			Low byte: CharFlags	CF_xxxx
+ *			   e.g. CF_FIST_PRESS , CF_RELEASE
+ *	state:		High byte: Scancode
+ *			Low byte: ToggleState
+ *			   TS_CAPSLOCK | TS_NUMLOCK | TS_SCROLLLOCK
+ *	Return:         -
+ -----------------------------------------------------------------------------*/
+@method ICApplicationClass, MSG_META_KBD_CHAR {
+EventHandle ev = 0;
+
+    /*
+     * see if Ctrl-key + C, X or V is pressed for first time
+     * if yes, record an clipboard event and send it to the
+     * focus text obect
+     */
+    do {
+      if ( (flags & 0xFF) != CF_FIRST_PRESS ) break;
+      if ( ( ((flags & 0xFF00)>>8) & (SS_LCTRL | SS_RCTRL)) == 0 ) break;
+
+      switch ( character ) {
+      case 'c':
+      	ev = @record SmartTextClass::MSG_META_CLIPBOARD_COPY();
+      	break;
+      case 'v':
+      	ev = @record SmartTextClass::MSG_META_CLIPBOARD_PASTE();
+      	break;
+      case 'x':
+      	ev = @record SmartTextClass::MSG_META_CLIPBOARD_CUT();
+      	break;
+      }
+    } while (FALSE);
+    
+    if (ev) {
+    	@send oself::MSG_META_SEND_CLASSED_EVENT(ev, TO_APP_FOCUS);
+    }
+
+    @callsuper();
+}
+
+/* ---------------------------------------------------------------------
+ * FileSelectDialogClass
+ * --------------------------------------------------------------------- */
 
 @classdecl FileSelectDialogClass;
 
 Boolean ICIsAllowedFolderSelected(optr fileSelector) {
-/* Prft ob ein Order selektiert ist, der a) kein Systemordner ist
+/* Prï¿½ft ob ein Order selektiert ist, der a) kein Systemordner ist
  * und b) sich unter GEOS befindet */
 DiskHandle dh;
 PathName path;
@@ -93,10 +174,10 @@ char * p;
 	dh = @call fileSelector::MSG_GEN_PATH_GET_DISK_HANDLE();
 	@call fileSelector::MSG_GEN_FILE_SELECTOR_GET_SELECTION(selection);
 
-	// Selektion anh„ngen
+	// Selektion anhï¿½ngen
 	if ( strlen(path) > 0 ) {
 		p = strchr(path, 0); p--;	// letztes Zeichen
-		if (*p == '.') { *p = 0; p--; }	// evt Punkt l”schen
+		if (*p == '.') { *p = 0; p--; }	// evt Punkt lï¿½schen
 		if ( strlen(path) > 0 )		// nur wenn jetzt noch nicht leer
 			if (*p != '\\') strcat(path,"\\");
 		}
@@ -146,14 +227,14 @@ char * p;
 
 
 /*###########################################################################
-	CODE fr ICProcessClass und andere
+	CODE fï¿½r ICProcessClass und andere
 /*###########################################################################
 	Teil 3: Funktionen und Routinen
 /*###########################################################################*/
 
 void 	LocalScramblePwd(char * pwd) {
-// Verschlüsseln eines Textes. pwd muss PWD_BUFFER_SIZE groß sein,
-// PWD_BUFFER_LEN  bytes werden verschlsselt
+// Verschlï¿½sseln eines Textes. pwd muss PWD_BUFFER_SIZE groï¿½ sein,
+// PWD_BUFFER_LEN  bytes werden verschlï¿½sselt
 int x, a, n;
 char *p;
   while ( strlen(pwd) < PWD_BUFFER_LEN ) strcat(pwd," ");
@@ -207,7 +288,7 @@ word options,o;
 	}
 
 /*--------------------- SelectInstallFile ---------------------
- *	Aufgabe:        Anzeige einer DialogBox zum Ausw„hlen der n„chsten
+ *	Aufgabe:        Anzeige einer DialogBox zum Auswï¿½hlen der nï¿½chsten
  *			Datei
  *	Strategie:	Die FileMainParams werden auch gelesen
  *	Parameter:	return TRUE, wenn Abbruch oder Fehler
@@ -245,7 +326,7 @@ dword selParams;
 
 	if ( UserDoDialog(@ICSelectFileDialog) != IC_OK ) return TRUE;
 
-/* Datei oder Ordner wurde gew„hlt */
+/* Datei oder Ordner wurde gewï¿½hlt */
 
 	if ( type == SIF_TYPE_FOLDERS)	{
 		selParams = @call ICFileSelector::
@@ -281,8 +362,8 @@ dword selParams;
 /*--------------------- ICCompleteFileMainParams ---------------------
  *	Aufgabe:	lesen (oder updaten) der FileMainParams zu einer
  *			Datei
- *	Strategie:	geosName, path und diskHandle mssen schon belegt
- *			sein, der Rest (auáer fileSize) wird neu gelesen
+ *	Strategie:	geosName, path und diskHandle mï¿½ssen schon belegt
+ *			sein, der Rest (auï¿½er fileSize) wird neu gelesen
  *			fileSize wird von ICWriteFileToHugeArray gesetzt
  *	Parameter:      return TRUE, wenn Fehler
  ---------------------------------------------------------------------------*/
@@ -309,6 +390,7 @@ int err;
 		}
 
 	params->fileAttrs = FileGetAttributes(params->geosName);
+	params->fileAttrs &= ~FA_LINK;
 	err = FileGetPathExtAttributes(params->geosName,FEA_DOS_NAME,
 				&(params->dosName),DOS_NAME_BUFFER_LEN);
 	params->extendedMagic = EXTENDED_MAGIC;
@@ -364,7 +446,7 @@ Boolean   found = FALSE;
 	}
 
 
-/* return TRUE wenn OK gedrckt */
+/* return TRUE wenn OK gedrï¿½ckt */
 Boolean ICDoDosTokenDialog(DosTokenParams *tokParams) {
 FileMainParams params;
 GeodeToken	tok;
@@ -543,7 +625,7 @@ char icon[16];
   }
 
 /*--------------------- ViewToolAddNumber ---------------------
- *      Aufgabe:        Ene Nummer an eine String h„ngen
+ *      Aufgabe:        Ene Nummer an eine String hï¿½ngen
  ---------------------------------------------------------------------------*/
 void ViewToolAddNumber(char * st, dword num ) {
 char *p;
@@ -553,8 +635,8 @@ char *p;
 
 /*--------------------- ViewToolUpdateGeodeInfo ---------------------
  *      Aufgabe:        Geode-Informationen aus dem Header und FileMainParams lesen
- *			und an den dafr vorgesehenen AnzeigeDialog senden
- *      Strategie:	Der Dialog wird ge„ndert, aber nicht gestartet
+ *			und an den dafï¿½r vorgesehenen AnzeigeDialog senden
+ *      Strategie:	Der Dialog wird geï¿½ndert, aber nicht gestartet
  ---------------------------------------------------------------------------*/
 void	ViewToolUpdateGeodeInfo(GeosHeader *header, FileMainParams * fParams) {
 char hilfstext[100];
@@ -627,8 +709,8 @@ void ViewToolSetNotAvail(optr obj) {
 
 /*--------------------- ViewToolUpdateDosInfo ---------------------
  *      Aufgabe:        Dos-File-Informationen aus den FileMainParams lesen
- *			und an den dafr vorgesehenen AnzeigeDialog senden
- *      Strategie:	Der Dialog wird ge„ndert, aber nicht gestartet
+ *			und an den dafï¿½r vorgesehenen AnzeigeDialog senden
+ *      Strategie:	Der Dialog wird geï¿½ndert, aber nicht gestartet
  ---------------------------------------------------------------------------*/
 void	ViewToolUpdateDosInfo(FileMainParams * fParams) {
 char hilfstext[100];
@@ -673,8 +755,8 @@ char hilfstext[100];
 
 /*--------------------- ToolDisplayFileInfo ---------------------
  *      Aufgabe:        FileInfo anzeigen.
- *			Es muá sicher sein, daá item einen Eintrag
- *			referenziert, der eine FileMainParam Eintrag enth„lt
+ *			Es muï¿½ sicher sein, daï¿½ item einen Eintrag
+ *			referenziert, der eine FileMainParam Eintrag enthï¿½lt
  *      Strategie:
  ---------------------------------------------------------------------------*/
 void ToolDisplayFileInfo(InstallEntry	* entryPtr) {
@@ -701,7 +783,7 @@ word size;
  *      Aufgabe:	Textstring konstruieren, der den Pfad zu einer Datei
  *			oder einem Verzeichnis darstellt, aber ohne der
  *			Pfad zum SP_TOP zu enthalten
- *	Parameter:	buffer: wohin mit dem Text (Gr”áe: QUERY_TEXT_LEN)
+ *	Parameter:	buffer: wohin mit dem Text (Grï¿½ï¿½e: QUERY_TEXT_LEN)
  *			dh: Diskhandle
  *			path: Pfadstring
  *			file: eventuelle Datei oder Unetrverz.
@@ -712,17 +794,17 @@ void ToolConstructPath(char *buffer, DiskHandle dh, char *path, char *file) {
 static int topLen = 0;
 char * p, *s, *d;
 
-	/* Bei Bedarf: L„nge des SP_Top-Path ermitteln */
+	/* Bei Bedarf: Lï¿½nge des SP_Top-Path ermitteln */
 	if (topLen == 0 ) {
 		p = buffer;
 		FileConstructFullPath(&p, QUERY_TEXT_LEN, SP_TOP,
 				".", FALSE);
-		topLen = strlen(buffer)+1;  	/* incl abschlieáendem '\'*/
+		topLen = strlen(buffer)+1;  	/* incl abschlieï¿½endem '\'*/
 		}
 
 	p = buffer;
 	FileConstructFullPath(&p, QUERY_TEXT_LEN, dh, path, FALSE);
-	// evt Datei oder Verzeichnis anh„ngen
+	// evt Datei oder Verzeichnis anhï¿½ngen
 	strcat(buffer,"\\");	// der muss sein, weil er in topLen enthalten
 				// ist, falls es SP_TOP ist
 	if ( file ) strcat(buffer, file);

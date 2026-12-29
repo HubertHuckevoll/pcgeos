@@ -1029,22 +1029,26 @@ UICombo	struct
 	UIC_launcher	nptr.TCHAR
 	UIC_font	FontID
 	UIC_hasTaskbar	word
+	UIC_disBGRender word
 UICombo ends
 
 uicombos UICombo <
 	offset MotifStr,
 	offset GeoManagerStr,
 	offset BerkeleyStr,
+	FALSE,
 	FALSE
 >,<
 	offset ISUIStr,
 	offset ISDeskStr,
 	offset EsquireStr,
+	TRUE,
 	TRUE
 >,<
 	offset MotifStr,
 	offset ISDeskStr,
 	offset BerkeleyStr,
+	TRUE,
 	TRUE
 >
 
@@ -1054,6 +1058,7 @@ fontIDKey 		char "fontid", 0
 systemCat 		char "system", 0
 editableTextFontIDKey 	char "editableTextFontID", 0
 taskBarEnabledKey 	char "taskBarEnabled", 0
+backgroundDisabledOnField char "backgroundDisabledOnField", 0
 
 if ERROR_CHECK
 LocalDefNLString MotifStr <"motifec.geo", 0>
@@ -1134,34 +1139,20 @@ SetUIOptions	proc	near
 		pop	di, ax
 
 	;
+	; handle [ui] backgroundDisabledOnField = key
+	;
+		push	di
+		mov	si, offset uiCategory
+		mov	dx, offset backgroundDisabledOnField
+		mov	ax, cs:uicombos[di].UIC_disBGRender
+		call	InitFileWriteBoolean
+		pop	di
+
+	;
 	; restore ds for the correct object at ds:si
 	;
 		pop	ds
 
-	;
-	; check if taskbar enabled / disabled
-	;
-		cmp	cs:uicombos[di].UIC_hasTaskbar, TRUE
-		je	taskBarEnabled
-
-taskBarDisabled::
-	;
-	; remove TrayApps und SysTray Clock when Taskbar is off
-	;
-		mov	si, offset ProgStartupList
-		mov	ax, MSG_SL_DELETE_TASKBAR_APPS
-		call	ObjCallInstanceNoLock
-		jmp	done
-
-taskBarEnabled:
-	;
-	; add TrayApps und SClock when Taskbar is on
-	;
-		mov	si, offset ProgStartupList
-		mov	ax, MSG_SL_ADD_TASKBAR_APPS
-		call	ObjCallInstanceNoLock
-
-done:
 		.leave
 		ret
 SetUIOptions	endp

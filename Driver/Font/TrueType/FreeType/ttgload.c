@@ -26,10 +26,7 @@
 #include "ttmemory.h"
 #include "tttags.h"
 #include "ttload.h"
-
-/* required by the tracing mode */
-#undef  TT_COMPONENT
-#define TT_COMPONENT  trace_gload
+#include <ec.h>
 
 
 /* composite font flags */
@@ -63,10 +60,9 @@
                         UShort*                advance )
   {
     PLongMetrics  longs_m  = (PLongMetrics)GEO_LOCK( header->long_metrics_block );
-    PShortMetrics shorts_m = (PShortMetrics)GEO_LOCK( header->short_metrics_block );
     UShort        k        = header->number_Of_HMetrics;
-
-
+    
+    
     if ( index < k )
     {
       *bearing = longs_m[index].bearing;
@@ -74,33 +70,16 @@
     }
     else
     {
+      PShortMetrics shorts_m = (PShortMetrics)GEO_LOCK( header->short_metrics_block );
       *bearing = shorts_m[index - k];
       *advance = longs_m[k - 1].advance;
+      GEO_UNLOCK( header->short_metrics_block );
     }
 
     GEO_UNLOCK( header->long_metrics_block );
-    GEO_UNLOCK( header->short_metrics_block );
   }
 
-
-/********************************************************/
-/* Return horizontal metrics in font units for a given  */
-/* glyph.  If `check' is true, take care of mono-spaced */
-/* fonts by returning the advance width max.            */
-#if 0
-  static void Get_HMetrics( PFace    face,
-                            UShort   index,
-                            Bool     check,
-                            Short*   lsb,
-                            UShort*  aw )
-  {
-    TT_Get_Metrics( &face->horizontalHeader, index, lsb, aw );
-
-    if ( check && face->postscript.isFixedPitch )
-      *aw = face->horizontalHeader.advance_Width_Max;
-  }
-#endif
-
+  
 #ifdef TT_CONFIG_OPTION_PROCESS_HDMX
 /********************************************************/
 /* Return advance width table for a given pixel size    */
@@ -144,13 +123,13 @@
     UShort  k;
 
 
-    if ( delta_x )
-      for ( k = 0; k < n; ++k )
-        coords[k].x += delta_x;
+    if ( !delta_x && !delta_y ) return;
 
-    if ( delta_y )
-      for ( k = 0; k < n; ++k )
+    for ( k = 0; k < n; ++k )
+    {
+        coords[k].x += delta_x;
         coords[k].y += delta_y;
+    }
   }
 
 
@@ -178,42 +157,21 @@
 
 /*******************************************************************
  *
- *  Function    :  Scale_X
+ *  Function    :  Scale
  *
  *  Description :  scale an horizontal distance from font
  *                 units to 26.6 pixels
  *
  *  Input  :  metrics  pointer to metrics
- *            x        value to scale
+ *            val      value to scale
  *
  *  Output :  scaled value
  *
  ******************************************************************/
 
-  static TT_Pos  Scale_X( PIns_Metrics  metrics, TT_Pos  x )
+  static TT_Pos  Scale( PIns_Metrics  metrics, TT_Pos  val )
   {
-    return TT_MulDiv( x, metrics->x_scale1, metrics->units_per_em );
-  }
-
-
-/*******************************************************************
- *
- *  Function    :  Scale_Y
- *
- *  Description :  scale a vertical distance from font
- *                 units to 26.6 pixels
- *
- *  Input  :  metrics  pointer to metrics
- *            y        value to scale
- *
- *  Output :  scaled value
- *
- ******************************************************************/
-
-  static 
-  TT_Pos  Scale_Y( PIns_Metrics  metrics, TT_Pos  y )
-  {
-    return TT_MulDiv( y, metrics->y_scale1, metrics->units_per_em );
+    return TT_MulDiv( val, metrics->scale1, metrics->scale2 );
   }
 
 
@@ -280,13 +238,9 @@
 
     if ( FILE_Read( exec->glyphIns, n_ins ) )
       return error;
-
-    if ( (error = Set_CodeRange( exec,
-                                 TT_CodeRange_Glyph,
-                                 exec->glyphIns,
-                                 n_ins )) != TT_Err_Ok )
-      return error;
-
+   
+    exec->codeRangeTable[TT_CodeRange_Glyph - 1].Base = exec->glyphIns;
+    exec->codeRangeTable[TT_CodeRange_Glyph - 1].Size = n_ins;
 
     /* read the flags */
 
@@ -314,44 +268,38 @@
       }
     }
 
-    /* read the X */
-
-    x    = 0;
+    x    = y = 0;
     vec  = exec->pts.org;
+
+    
+    /* read the X */
 
     for ( j = 0; j < n_points; ++j )
     {
-      if ( flag[j] & 2 )
-      {
-        if ( flag[j] & 16 )
-          x += GET_Byte();
-        else
-          x -= GET_Byte();
-      }
-      else if ( (flag[j] & 16) == 0 )
-          x += GET_Short();
+      Byte f = flag[j];
+
+      if ( f & 2 )
+        x += ( (f & 16) ? GET_Byte() : -GET_Byte() );
+      else if ( (f & 16) == 0 )
+        x += GET_Short();
 
       vec[j].x = x;
     }
 
 
-   /* read the Y */
-
-    y    = 0;
+    /* read the Y */
 
     for ( j = 0; j < n_points; ++j )
     {
-      if ( flag[j] & 4 )
-      {
-        if ( flag[j] & 32 )
-          y += GET_Byte();
-        else
-          y -= GET_Byte();
-      }
-      else if ( (flag[j] & 32) == 0 )
+      Byte f = flag[j];
+
+      if ( f & 4 )
+          y += ( (f & 32) ? GET_Byte() : -GET_Byte() );
+      else if ( (f & 32) == 0 )
           y += GET_Short();
 
       vec[j].y = y;
+      flag[j] = f & TT_Flag_On_Curve;
     }
 
     FORGET_Frame();
@@ -360,17 +308,14 @@
     /* We need the left side bearing and advance width. */
 
     /* pp1 = xMin - lsb */
-    vec[n_points].x = subg->metrics.bbox.xMin - subg->metrics.horiBearingX;
+    vec[n_points].x = subg->metrics.bbox.xMin - subg->metrics.bearingX;
     vec[n_points].y = 0;
 
     /* pp2 = pp1 + aw */
-    vec[n_points+1].x = vec[n_points].x + subg->metrics.horiAdvance;
+    vec[n_points+1].x = vec[n_points].x + subg->metrics.advance;
     vec[n_points+1].y = 0;
 
     /* clear the touch flags */
-
-    for ( j = 0; j < n_points; ++j )
-      exec->pts.touch[j] &= TT_Flag_On_Curve;
 
     exec->pts.touch[n_points    ] = 0;
     exec->pts.touch[n_points + 1] = 0;
@@ -397,8 +342,8 @@
 
       for ( j = 0; j < n_points; ++j )
       {
-        pts->org[j].x = Scale_X( &exec->metrics, pts->org[j].x );
-        pts->org[j].y = Scale_Y( &exec->metrics, pts->org[j].y );
+        pts->org[j].x = Scale( &exec->metrics, pts->org[j].x );
+        pts->org[j].y = Scale( &exec->metrics, pts->org[j].y );
       }
 
       /* if hinting, round pp1, and shift the glyph accordingly */
@@ -415,16 +360,14 @@
         /* now consider hinting */
         if ( n_ins > 0 )
         {
-          exec->is_composite     = FALSE;
 #ifdef TT_CONFIG_OPTION_SUPPORT_PEDANTIC_HINTING
           exec->pedantic_hinting = load_flags & TTLOAD_PEDANTIC;
-#endif
 
           error = Context_Run( exec );
-
-#ifdef TT_CONFIG_OPTION_SUPPORT_PEDANTIC_HINTING
           if (error && exec->pedantic_hinting)
             return error;
+#else
+          Context_Run( exec );
 #endif
         }
       }
@@ -478,13 +421,8 @@
       if ( FILE_Read( exec->glyphIns, n_ins ) )
         return error;
 
-      error = Set_CodeRange( exec,
-                             TT_CodeRange_Glyph,
-                             exec->glyphIns,
-                             n_ins );
-
-      if ( error )
-        return error;
+      exec->codeRangeTable[TT_CodeRange_Glyph - 1].Base = exec->glyphIns;
+      exec->codeRangeTable[TT_CodeRange_Glyph - 1].Size = n_ins;
     }
 
 
@@ -499,9 +437,6 @@
     /* add phantom points */
     pts->cur[n_points - 2] = subg->pp1;
     pts->cur[n_points - 1] = subg->pp2;
-
-    pts->touch[n_points - 1] = 0;
-    pts->touch[n_points - 2] = 0;
 
     /* if hinting, round the phantom points */
     if ( subg->is_hinted )
@@ -518,7 +453,6 @@
     /* now consider hinting */
     if ( subg->is_hinted && n_ins > 0 )
     {
-      exec->is_composite     = TRUE;
 #ifdef TT_CONFIG_OPTION_SUPPORT_PEDANTIC_HINTING
       exec->pedantic_hinting = load_flags & TTLOAD_PEDANTIC;
 
@@ -573,11 +507,8 @@
     element->transform.yx = 0;
     element->transform.yy = 1L << 16;
 
-    element->transform.ox = 0;
-    element->transform.oy = 0;
-
-    element->metrics.horiBearingX = 0;
-    element->metrics.horiAdvance  = 0;
+    element->metrics.bearingX = 0;
+    element->metrics.advance  = 0;
   }
 
 
@@ -612,7 +543,7 @@
 
     Short   table;
     UShort  load_top;
-    Long    k, l;
+    Short   k, l;
     UShort  new_flags;
     Short   index;
     UShort  u, v;
@@ -640,12 +571,9 @@
 
 
     /* first of all, check arguments */
-    if ( !glyph )
-      return TT_Err_Invalid_Glyph_Handle;
-
+EC( ECCheckBounds( glyph ) );
     face = glyph->face;
-    if ( !face )
-      return TT_Err_Invalid_Glyph_Handle;
+EC( ECCheckBounds( face ) );
 
     if ( glyph_index >= face->numGlyphs )
       return TT_Err_Invalid_Glyph_Index;
@@ -665,10 +593,9 @@
     /* query new execution context */
     exec = New_Context( face );
 
-    if ( !exec )
-      return TT_Err_Could_Not_Find_Context;
+EC( ECCheckBounds( exec ) );
 
-    Context_Load( exec, face, instance );
+    Context_Load( exec, instance );
 
     if ( instance )
     {
@@ -678,7 +605,7 @@
         exec->GS = instance->GS;
       /* load default graphics state */
 
-      glyph->outline.y_ppem = ( instance->metrics.y_ppem );
+      glyph->outline.y_ppem = ( instance->metrics.ppem );
     }
 
     /* save its critical pointers, as they'll be modified during load */
@@ -707,8 +634,7 @@
 
     /* now access stream */
 
-    if ( USE_Stream( face->stream, stream ) )
-      goto Fin;
+    stream = face->stream;
 
     /* Main loading loop */
 
@@ -753,8 +679,8 @@
           if ( (!(load_flags & TTLOAD_IGNORE_GLOBAL_ADVANCE_WIDTH)) && face->postscript.isFixedPitch )
             advance_width = face->horizontalHeader.advance_Width_Max;
 
-          subglyph->metrics.horiBearingX = left_bearing;
-          subglyph->metrics.horiAdvance  = advance_width;
+          subglyph->metrics.bearingX = left_bearing;
+          subglyph->metrics.advance  = advance_width;
         }
 
         phase = Load_Header;
@@ -791,11 +717,10 @@
           subglyph->metrics.bbox.yMax = 0;
 
           subglyph->pp1.x = 0;
-          subglyph->pp2.x = subglyph->metrics.horiAdvance;
+          subglyph->pp2.x = subglyph->metrics.advance;
           if (load_flags & TTLOAD_SCALE_GLYPH)
-            subglyph->pp2.x = Scale_X( &exec->metrics, subglyph->pp2.x );
+            subglyph->pp2.x = Scale( &exec->metrics, subglyph->pp2.x );
 
-          exec->glyphSize = 0;
           phase = Load_End;
           GEO_UNLOCK( face->glyphLocationBlock );
           break;
@@ -825,13 +750,13 @@
         }
 
         subglyph->pp1.x = subglyph->metrics.bbox.xMin -
-                          subglyph->metrics.horiBearingX;
+                          subglyph->metrics.bearingX;
         subglyph->pp1.y = 0;
-        subglyph->pp2.x = subglyph->pp1.x + subglyph->metrics.horiAdvance;
+        subglyph->pp2.x = subglyph->pp1.x + subglyph->metrics.advance;
         if (load_flags & TTLOAD_SCALE_GLYPH)
         {
-          subglyph->pp1.x = Scale_X( &exec->metrics, subglyph->pp1.x );
-          subglyph->pp2.x = Scale_X( &exec->metrics, subglyph->pp2.x );
+          subglyph->pp1.x = Scale( &exec->metrics, subglyph->pp1.x );
+          subglyph->pp2.x = Scale( &exec->metrics, subglyph->pp2.x );
         }
 
         /* is it a simple glyph ? */
@@ -948,12 +873,6 @@
         subglyph->arg1 = k;
         subglyph->arg2 = l;
 
-        if ( new_flags & ARGS_ARE_XY_VALUES )
-        {
-          subglyph->transform.ox = k;
-          subglyph->transform.oy = l;
-        }
-
         xx = 1L << 16;
         xy = 0;
         yx = 0;
@@ -987,10 +906,10 @@
         subglyph->transform.yx = yx;
         subglyph->transform.yy = yy;
 
-        k = TT_MulFix( xx, yy ) -  TT_MulFix( xy, yx );
+        x = TT_MulFix( xx, yy ) -  TT_MulFix( xy, yx );
 
         /* disable hinting in case of scaling/slanting */
-        if ( ABS( k ) != (1L << 16) )
+        if ( ABS( x ) != (1L << 16) )
           subglyph2->is_hinted = FALSE;
 
         subglyph->file_offset = FILE_Pos();
@@ -1024,8 +943,8 @@
           if ( !subglyph->preserve_pps &&
                subglyph->element_flag & USE_MY_METRICS )
           {
-            subglyph->metrics.horiBearingX = subglyph2->metrics.horiBearingX;
-            subglyph->metrics.horiAdvance  = subglyph2->metrics.horiAdvance;
+            subglyph->metrics.bearingX = subglyph2->metrics.bearingX;
+            subglyph->metrics.advance  = subglyph2->metrics.advance;
 
             subglyph->pp1 = subglyph2->pp1;
             subglyph->pp2 = subglyph2->pp2;
@@ -1036,12 +955,9 @@
           /* apply scale */
 
           if ( subglyph2->is_scaled )
-          {
-            TT_Matrix* matrix = (TT_Matrix*) &subglyph->transform;
-
-            TransVecList( subglyph2->zone.cur, num_points, matrix );
-            TransVecList( subglyph2->zone.org, num_points, matrix );
-          }
+            TransVecList( subglyph2->zone.cur,
+                          num_points,
+                          (TT_Matrix*)&subglyph->transform );
 
           /* adjust counts */
 
@@ -1081,13 +997,13 @@
           {
             /* apply offset */
 
-            x = subglyph->transform.ox;
-            y = subglyph->transform.oy;
+            x = subglyph->arg1;
+            y = subglyph->arg2;
 
             if ( load_flags & TTLOAD_SCALE_GLYPH )
             {
-              x = Scale_X( &exec->metrics, x );
-              y = Scale_Y( &exec->metrics, y );
+              x = Scale( &exec->metrics, x );
+              y = Scale( &exec->metrics, y );
 
               if ( subglyph->element_flag & ROUND_XY_TO_GRID )
               {
@@ -1139,6 +1055,14 @@
 
     exec->pts = base_pts;
 
+#ifdef __GEOS__
+    /* Execution context persists between glyph loads. Use its arrays        */
+    /* directly instead of copying the outline into a second set of buffers. */
+    glyph->outline.points   = exec->pts.cur;
+    glyph->outline.flags    = exec->pts.touch;
+    glyph->outline.contours = exec->pts.contours;
+    //glyph->outline.owner    = FALSE;
+#else
     for ( u = 0; u < num_points + 2; ++u )
     {
       glyph->outline.points[u] = exec->pts.cur[u];
@@ -1147,10 +1071,10 @@
 
     for ( k = 0; k < num_contours; ++k )
       glyph->outline.contours[k] = exec->pts.contours[k];
+#endif
 
     glyph->outline.n_points    = num_points;
     glyph->outline.n_contours  = num_contours;
-    glyph->outline.second_pass = TRUE;
 
     /* translate array so that (0,0) is the glyph's origin */
     translate_array( num_points + 2,
@@ -1169,48 +1093,12 @@
       glyph->metrics.bbox.yMax  = (glyph->metrics.bbox.yMax+63) & -64;
     }
 
-    /* get the device-independent scaled horizontal metrics */
-    /* take care of fixed-pitch fonts...                    */
-    {
-      TT_Pos  left_bearing;
-      TT_Pos  advance;
-
-
-      left_bearing = subglyph->metrics.horiBearingX;
-      advance      = subglyph->metrics.horiAdvance;
-
-      if ( face->postscript.isFixedPitch )
-        advance = face->horizontalHeader.advance_Width_Max;
-
-      if ( load_flags & TTLOAD_SCALE_GLYPH )
-      {
-        left_bearing = Scale_X( &exec->metrics, left_bearing );
-        advance      = Scale_X( &exec->metrics, advance      );
-      }
-
-#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
-      glyph->metrics.linearHoriBearingX = left_bearing;
-      glyph->metrics.linearHoriAdvance  = advance;
-#endif
-    }
-
-    glyph->metrics.horiBearingX = glyph->metrics.bbox.xMin;
-    glyph->metrics.horiBearingY = glyph->metrics.bbox.yMax;
-    glyph->metrics.horiAdvance  = subglyph->pp2.x - subglyph->pp1.x;
+    glyph->metrics.bearingX = glyph->metrics.bbox.xMin;
+    glyph->metrics.advance  = subglyph->pp2.x - subglyph->pp1.x;
 
     /* Now take care of vertical metrics.  In the case where there is    */
     /* no vertical information within the font (relatively common), make */
     /* up some metrics `by hand' ...                                     */
-
-    {
-      Short   top_bearing;    /* vertical top side bearing (EM units) */
-      UShort  advance_height; /* vertical advance height (EM units)   */
-
-      TT_Pos  left;     /* scaled vertical left side bearing          */
-      TT_Pos  Top;      /* scaled original vertical top side bearing  */
-      TT_Pos  top;      /* scaled vertical top side bearing           */
-      TT_Pos  advance;  /* scaled vertical advance height             */
-
 
 #ifdef TT_CONFIG_OPTION_PROCESS_VMTX
       /* Get the unscaled `tsb' and `ah' values */
@@ -1225,95 +1113,32 @@
                         &top_bearing,
                         &advance_height );
       }
-      else
 #endif
-      {
-        /* Make up the distances from the horizontal header..     */
-
-        /* NOTE: The OS/2 values are the only `portable' ones,    */
-        /*       which is why we use them...                      */
-        /*                                                        */
-        /* NOTE2: The sTypoDescender is negative, which is why    */
-        /*        we compute the baseline-to-baseline distance    */
-        /*        here with :                                     */
-        /*             ascender - descender + linegap             */
-        /*                                                        */
-        top_bearing    = (Short) (face->os2.sTypoLineGap >> 1 );
-        advance_height = (UShort)(face->os2.sTypoAscender -
-                                  face->os2.sTypoDescender +
-                                  face->os2.sTypoLineGap);
-      }
-
-      /* We must adjust the top_bearing value from the bounding box given
-         in the glyph header to te bounding box calculated with
-         TT_Get_Outline_BBox()                                            */
-
-      /* scale the metrics */
-      if ( load_flags & TTLOAD_SCALE_GLYPH )
-      {
-        Top     = Scale_Y( &exec->metrics, top_bearing );
-        top     = Scale_Y( &exec->metrics,
-                           top_bearing + subglyph->metrics.bbox.yMax ) -
-                    glyph->metrics.bbox.yMax;
-        advance = Scale_Y( &exec->metrics, advance_height );
-      }
-      else
-      {
-        Top     = top_bearing;
-        top     = top_bearing + subglyph->metrics.bbox.yMax -
-                    glyph->metrics.bbox.yMax;
-        advance = advance_height;
-      }
-
-#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
-      glyph->metrics.linearVertBearingY = Top;
-      glyph->metrics.linearVertAdvance  = advance;
-#endif
-
-      /* XXX : for now, we have no better algo for the lsb, but it should */
-      /*       work ok..                                                  */
-      /*                                                                  */
-      left = ( glyph->metrics.bbox.xMin - glyph->metrics.bbox.xMax ) >> 1;
-
-      /* grid-fit them if necessary */
-      if ( subglyph->is_hinted )
-      {
-        left   &= -64;
-        top     = (top + 63) & -64;
-        advance = (advance + 32) & -64;
-      }
-
-      glyph->metrics.vertBearingX = left;
-      glyph->metrics.vertBearingY = top;
-      glyph->metrics.vertAdvance  = advance;
-    }
-
+ 
 #ifdef TT_CONFIG_OPTION_PROCESS_HDMX
     /* Adjust advance width to the value contained in the hdmx table. */
     if ( !exec->face->postscript.isFixedPitch && instance &&
          subglyph->is_hinted )
     {
       widths = Get_Advance_Widths( exec->face,
-                                   exec->instance->metrics.x_ppem );
+                                   exec->instance->metrics.ppem );
       if ( widths )
-        glyph->metrics.horiAdvance = widths[glyph_index] << 6;
+        glyph->metrics.advance = widths[glyph_index] << 6;
     }
 #endif
 
-    glyph->outline.dropout_mode = (Char)exec->GS.scan_type;
+    glyph->outline.dropout_mode = exec->GS.scan_control
+                                  ? (Char)exec->GS.scan_type : 0;
 
     error = TT_Err_Ok;
 
   Fail_File:
   Fail:
-    DONE_Stream( stream );
-
-  Fin:
 
     /* reset the execution context */
     exec->pts = base_pts;
 
-    Done_Context( exec );
+    Done_Context( );
 
     return error;
   }

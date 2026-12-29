@@ -334,16 +334,15 @@ shown in the menu bar
    clicking on link.  Prevents user for clicking again and again before
    anything can load */
 
+#define DEFAULT_FETCH_ENGINE_CHILDREN  1
+
 #if PROGRESS_DISPLAY
-/* we have an import thread for each fetch thread, so don't make too many */
-#define DEFAULT_FETCH_ENGINE_CHILDREN  2
 /* to simplify conditional code */
 #define LOAD_PROGRESS_DATAP_ARG ,loadProgressDataP
 #define LOAD_PROGRESS_PARAMS_PROTO ,_LoadProgressParams_
 #define IMPORT_PROGRESS_PARAMS_PROTO ,_ImportProgressParams_
 #define IMPORT_PROGRESS_DATAP_ARG ,importProgressDataP
 #else
-#define DEFAULT_FETCH_ENGINE_CHILDREN  4
 #define LOAD_PROGRESS_DATAP_ARG
 #define LOAD_PROGRESS_PARAMS_PROTO
 #define IMPORT_PROGRESS_PARAMS_PROTO
@@ -351,9 +350,10 @@ shown in the menu bar
 #endif
 /* PROGRESS_DISPLAY should be the default, but we leave it as an option for now */
 
-// #define COMPILE_OPTION_IMPORT_PROGRESS_LOCAL
+#define COMPILE_OPTION_IMPORT_PROGRESS_LOCAL
 /* turn on to make sure that local graphics are also imported with
-   progressive display. This is mostly for progressive debugging... */
+   progressive display. This is mostly for progressive debugging...
+   ...and also for progressive importing/showing of PNG (meyerk 03/2025) */
 
 #define MAX_NUM_REQUESTS 250
 /* EC num request checking */
@@ -382,7 +382,7 @@ shown in the menu bar
 // @define TV_BW_OPTION
 /* add View menu option for switching to B/W (only with TV) */
 
-// @define DIALOG_ERROR
+@define DIALOG_ERROR
 /* use Dialog for error reporting, instead of changing contents of
    current page, only for AUI */
 

@@ -19,6 +19,7 @@
 
 #include "ttinit.h"
 #include "ttadapter.h"
+#include "ttacache.h"
 #include "ttcharmapper.h"
 #include "ttmemory.h"
 #include "ftxkern.h"
@@ -38,19 +39,19 @@ static void ProcessFont(        TRUETYPE_VARS,
                                 const char*  file, 
                                 MemHandle    fontInfoBlock );
 
-static Boolean isFontResourceIntensive( TRUETYPE_VARS );
+static Boolean isFontUnacceptable( TRUETYPE_VARS );
 
 static sword getFontIDAvailIndex( 
                                 FontID     fontID, 
                                 MemHandle  fontInfoBlock );
 
-static Boolean getFontID( TRUETYPE_VARS, FontID* fontID );
+static Boolean getFontID( TRUETYPE_VARS, const char* familyName, FontID* fontID );
 
 static FontWeight mapFontWeight( TT_Short weightClass );
 
 static TextStyle mapTextStyle(  const char* subfamily );
 
-static FontGroup mapFontGroup( TRUETYPE_VARS );
+static FontGroup mapFontGroup( TT_Face_Properties* faceProperties );
 
 static word getNameFromNameTable( 
                                 TRUETYPE_VARS,
@@ -59,21 +60,13 @@ static word getNameFromNameTable(
 
 void InitConvertHeader(         TRUETYPE_VARS, FontHeader* fontHeader );
 
-static char GetDefaultChar(     TRUETYPE_VARS, char firstChar );
-
-word GetKernCount(       TRUETYPE_VARS );
+word GetKernCount( TRUETYPE_VARS );
 
 static word toHash( const char* str );
 
-static word strlen( const char* str );
-
-static char* strcpy( char* dest, const char* source );
-
-static void strcpyname( char* dest, const char* source );
+static void strcpoy( char* dest, const char* source );
 
 static int strcmp( const char* s1, const char* s2 );
-
-static Boolean activateBytecodeInterpreter();
 
 
 /********************************************************************
@@ -103,12 +96,13 @@ TT_Error _pascal Init_FreeType()
 {
         TT_Error        error;
  
- 
         error = TT_Init_FreeType();
         if ( error != TT_Err_Ok )
                 return error;
 
-        engineInstance.interpreterActive = activateBytecodeInterpreter();
+        if( InitFileReadBoolean( TTFDRIVER_CATEGORY,
+                BYTECODEINTERPRETER_KEY, &engineInstance.interpreterActive ) )
+                engineInstance.interpreterActive = TRUE;
 
         return TT_Err_Ok;
 }
@@ -120,11 +114,10 @@ TT_Error _pascal Init_FreeType()
  * SYNOPSIS:       Cleans up and deinitializes the FreeType library,
  *                 releasing all allocated resources.
  * 
- * PARAMETERS:     None
+ * PARAMETERS:     MemHandle varBlock
+ *                    Memory handle to the block containing TrueType variables.None
  * 
- * RETURNS:        TT_Error
- *                    Returns `TT_Err_Ok` on successful cleanup, or an
- *                    error code if deinitialization fails.
+ * RETURNS:        void
  * 
  * STRATEGY:       - Call `TT_Done_FreeType()` to clean up resources
  *                   used by the FreeType library.
@@ -135,9 +128,22 @@ TT_Error _pascal Init_FreeType()
  *      15.07.22  JK        Initial Revision
  *******************************************************************/
 
-TT_Error _pascal Exit_FreeType() 
+void _pascal Exit_FreeType(MemHandle varBlock) 
 {
-        return TT_Done_FreeType();
+        if ( varBlock != NullHandle ) {
+
+            TrueTypeVars*          trueTypeVars;
+    
+            trueTypeVars = MemLock( varBlock );
+EC(         ECCheckBounds( (void*)trueTypeVars ) );
+    
+            if( trueTypeVars->cacheFile != NullHandle ) {
+                TrueType_Cache_Exit( trueTypeVars->cacheFile );
+            }
+            MemUnlock( varBlock );
+        }
+
+        TT_Done_FreeType();
 }
 
 /********************************************************************
@@ -265,6 +271,25 @@ static word DetectFontFiles( MemHandle* fileEnumBlock )
 }
 
 
+static word CalcMagicNumber(FileHandle fontFile, dword fontFileSize) 
+{
+	/* zero magic for now
+	word magicNumber = 0;
+	MemHandle mem;
+	mem = MemAlloc();
+	buf = MemDeref(mem);
+
+	FilePos();
+	FileRead();
+
+	
+
+	MemFree(mem);
+	return magicNumber;
+	*/
+	return 0;
+}
+
 /********************************************************************
  *                      ProcessFont
  ********************************************************************
@@ -309,6 +334,9 @@ static void ProcessFont( TRUETYPE_VARS, const char* fileName, MemHandle fontInfo
         FontID                  fontID;
         Boolean                 mappedFont;
         sword                   availIndex;
+        char                    styleName[STYLE_NAME_LENGTH];
+        char                    familyName[FID_NAME_LEN];
+        TextStyle               style;
 
 
 EC(     ECCheckBounds( (void*)fileName ) );
@@ -321,22 +349,22 @@ EC(     ECCheckFileHandle( truetypeFile ) );
         if ( TT_Open_Face( truetypeFile, &FACE ) )
                 goto Fin;
 
-        if ( TT_Get_Face_Properties( FACE, &FACE_PROPERTIES ) )
-                goto Fail;
+        TT_Get_Face_Properties( FACE, &FACE_PROPERTIES );
 
-        if ( isFontResourceIntensive( trueTypeVars ) )
+        if ( isFontUnacceptable( trueTypeVars ) )
                 goto Fail;
 
         if ( getCharMap( FACE, &FACE_PROPERTIES, &CHAR_MAP ) )
                 goto Fail;
 
-        if ( getNameFromNameTable( trueTypeVars, FAMILY_NAME, FAMILY_NAME_ID ) == 0 )
+        if ( getNameFromNameTable( trueTypeVars, familyName, FAMILY_NAME_ID ) == 0 )
                 goto Fail;
 
-        if ( getNameFromNameTable( trueTypeVars, STYLE_NAME, STYLE_NAME_ID ) == 0 )
+        if ( getNameFromNameTable( trueTypeVars, &styleName, STYLE_NAME_ID ) == 0 )
                 goto Fail;
 
-        mappedFont = getFontID( trueTypeVars, &fontID );
+        style      = mapTextStyle( &styleName );  
+        mappedFont = getFontID( trueTypeVars, familyName, &fontID );
 	availIndex = getFontIDAvailIndex( fontID, fontInfoBlock );
 
         /* if we have an new font FontAvailEntry, FontInfo and Outline must be created */
@@ -366,7 +394,7 @@ EC(     ECCheckFileHandle( truetypeFile ) );
 
                 /* get pointer to FontInfo and fill it */
 		fontInfo = LMemDerefHandles( fontInfoBlock, fontInfoChunk );
-                strcpy( fontInfo->FI_faceName, FAMILY_NAME );
+                strcopy( fontInfo->FI_faceName, familyName );
                 fontInfo->FI_fileHandle   = NullHandle;
                 fontInfo->FI_fontID       = fontID;
                 fontInfo->FI_family       = FA_USEFUL | FA_OUTLINE | ( mappedFont ? FA_FAMILY : 0 );
@@ -399,11 +427,14 @@ EC(     ECCheckFileHandle( truetypeFile ) );
 		trueTypeOutlineEntry = LMemDerefHandles( fontInfoBlock, trueTypeOutlineChunk );
 
                 /* fill TrueTypeOutlineEntry */
-                strcpy( trueTypeOutlineEntry->TTOE_fontFileName, fileName );
-                
+                strcopy( trueTypeOutlineEntry->TTOE_fontFileName, fileName );
+            	trueTypeOutlineEntry->TTOE_fontFileSize = FileSize(truetypeFile);
+		trueTypeOutlineEntry->TTOE_magicWord = CalcMagicNumber(truetypeFile, 
+							trueTypeOutlineEntry->TTOE_fontFileSize);
+    
                 /* fill OutlineDataEntry */
                 outlineDataEntry = (OutlineDataEntry*) (fontInfo + 1);
-                outlineDataEntry->ODE_style  = mapTextStyle( STYLE_NAME );
+                outlineDataEntry->ODE_style  = style;
                 outlineDataEntry->ODE_weight = mapFontWeight( FACE_PROPERTIES.os2->usWeightClass );
                 outlineDataEntry->ODE_header.OE_handle = trueTypeOutlineChunk;
                 outlineDataEntry->ODE_first.OE_handle = fontHeaderChunk;
@@ -421,14 +452,20 @@ EC(     ECCheckFileHandle( truetypeFile ) );
 	}
         else
         {
-                FontsAvailEntry*      availEntries = LMemDeref( ConstructOptr(fontInfoBlock, sizeof(LMemBlockHeader)) );
-		OutlineDataEntry*     outlineData = (OutlineDataEntry*) (((byte*)fontInfo) + fontInfo->FI_outlineTab);
-                OutlineDataEntry*     outlineDataEnd = (OutlineDataEntry*) (((byte*)fontInfo) + fontInfo->FI_outlineEnd);
+                FontsAvailEntry*  availEntries;
+                OutlineDataEntry* outlineData;
+                OutlineDataEntry* outlineDataEnd;
+
+                availEntries = LMemDeref(ConstructOptr(fontInfoBlock, sizeof(LMemBlockHeader)));
 
                 fontInfoChunk = availEntries[availIndex].FAE_infoHandle;
+                fontInfo = LMemDerefHandles(fontInfoBlock, fontInfoChunk);
+
+                outlineData = (OutlineDataEntry*)(((byte*)fontInfo) + fontInfo->FI_outlineTab);
+                outlineDataEnd = (OutlineDataEntry*)(((byte*)fontInfo) + fontInfo->FI_outlineEnd);
 		while( outlineData < outlineDataEnd)
 		{
-                        if( ( mapTextStyle( STYLE_NAME ) == outlineData->ODE_style ) &&
+                        if( ( style == outlineData->ODE_style ) &&
 	                    ( mapFontWeight( FACE_PROPERTIES.os2->usWeightClass ) == outlineData->ODE_weight ) )
 			{
 				goto Fail;
@@ -459,12 +496,15 @@ EC(     ECCheckFileHandle( truetypeFile ) );
 	
                 /* fill TrueTypeOutlineEntry */
                 trueTypeOutlineEntry = LMemDerefHandles( fontInfoBlock, trueTypeOutlineChunk );
-                strcpy( trueTypeOutlineEntry->TTOE_fontFileName, fileName );
+                strcopy( trueTypeOutlineEntry->TTOE_fontFileName, fileName );
+		trueTypeOutlineEntry->TTOE_fontFileSize = FileSize(truetypeFile);
+		trueTypeOutlineEntry->TTOE_magicWord = CalcMagicNumber(truetypeFile, 
+							trueTypeOutlineEntry->TTOE_fontFileSize);
                 
                 /* fill OutlineDataEntry */
                 fontInfo = LMemDeref( ConstructOptr(fontInfoBlock, fontInfoChunk) );
                 outlineData = (OutlineDataEntry*) (fontInfo + 1);
-                outlineData->ODE_style  = mapTextStyle( STYLE_NAME );
+                outlineData->ODE_style  = style;
                 outlineData->ODE_weight = mapFontWeight( FACE_PROPERTIES.os2->usWeightClass );
                 outlineData->ODE_header.OE_handle = trueTypeOutlineChunk;
                 outlineData->ODE_first.OE_handle = fontHeaderChunk;
@@ -484,35 +524,44 @@ Fin:
 
 
 /********************************************************************
- *                      isFontResourceIntensive
+ *                      isFontUnacceptable
  ********************************************************************
- * SYNOPSIS:       Determines whether the given font is considered
- *                 resource-intensive based on certain criteria.
+ * SYNOPSIS:       Checks whether the given TrueType font is
+ *                 unacceptable for use with this driver.
  * 
  * PARAMETERS:     TRUETYPE_VARS
  *                    Cached variables needed by the driver.
  * 
  * RETURNS:        Boolean
- *                    TRUE if the font is considered resource-intensive.
- *                    FALSE otherwise.
+ *                    TRUE  if the font does not meet the driver's
+ *                          requirements (unacceptable).
+ *                    FALSE if the font is acceptable.
  * 
- * STRATEGY:       - Currently, this function evaluates the resource 
- *                   intensity of a font based solely on the number 
- *                   of glyphs it contains.
- *                 - If the number of glyphs exceeds a defined threshold 
- *                   (MAX_NUM_GLYPHS), it returns TRUE.
- *                 - The function is designed to be extensible, allowing 
- *                   additional criteria to be added in the future.
+ * STRATEGY:       - Currently, the validation is based on following criteria:
+ *                      1. The OS/2 table version must be at least 
+ *                         MIN_OS2_TABLE_VERSION.
+ *                      2. The maximum number of outline points per glyph
+ *                      3. The number of glyphs must not exceed 
+ *                         MAX_NUM_GLYPHS.
+ *                 - The function is designed to be extensible so that 
+ *                   further rejection criteria can be added later.
  * 
  * REVISION HISTORY:
  *      Date      Name      Description
  *      ----      ----      -----------
  *      19.12.23  JK        Initial Revision
+ *      17.09.25  JK        Renamed and improved docs
+ *      28.12.25  JK        Added outline points check
  *******************************************************************/
-static Boolean isFontResourceIntensive( TRUETYPE_VARS )
+static Boolean isFontUnacceptable( TRUETYPE_VARS )
 {
-        /* At the moment we are only checking the number of glyphs */
-        /* in the font. Further checks can be implemented here.    */
+        /* Additional rejection checks can be added here. */
+        
+        if ( FACE_PROPERTIES.os2->version < MIN_OS2_TABLE_VERSION )
+                return TRUE;
+
+        if ( FACE_PROPERTIES.max_Points > MAX_NUM_OUTLINE_POINTS )
+                return TRUE;
 
         return FACE_PROPERTIES.num_Glyphs > MAX_NUM_GLYPHS;
 }
@@ -548,11 +597,14 @@ static Boolean isFontResourceIntensive( TRUETYPE_VARS )
 
 static word toHash( const char* str )
 {
-        word   i;
-        word   hash = strlen( str );
+        const char* p = str;
+        word        hash = 0;
 
-        for ( i = 0; i < strlen( str ); ++i )
-		hash = hash * 7 + str[i];
+        while( *p++ )
+                ++hash;
+
+        while( *str )
+                hash = hash * 7 + *str++;
 
         /* The generated FontID has the following structure:      */
         /* 0bMMMMGGGHHHHHHHHH        MMMM      Fontmaker (4 bit)  */
@@ -646,7 +698,7 @@ static AdjustedWeight mapFontWeight( TT_Short weightClass )
 
 static TextStyle mapTextStyle( const char* subfamily )
 {
-        if ( strcmp( subfamily, "Regular" ) == 0 || strcmp( subfamily, "Medium" ) == 0 )
+        if ( strcmp( subfamily, "Regular" ) == 0 || strcmp( subfamily, "Medium" ) == 0 || strcmp( subfamily, "Roman" ) == 0 )
                 return 0x00;
         if ( strcmp( subfamily, "Bold" ) == 0 )
                 return TS_BOLD;
@@ -695,18 +747,18 @@ static TextStyle mapTextStyle( const char* subfamily )
 
 #define B_FAMILY_TYPE           0
 #define B_PROPORTION            3
-static FontGroup mapFontGroup( TRUETYPE_VARS )
+static FontGroup mapFontGroup( TT_Face_Properties* faceProperties )
 {
         /* The font group of a TrueType font cannot be determined exactly.  */
         /* This implementation is therefore more of an approximation than   */
         /* an exact determination.                                          */
 
         /* recognize FF_MONO from panose fields */
-        if( FACE_PROPERTIES.os2->panose[B_PROPORTION] == 9 )    //Monospaced
+        if( faceProperties->os2->panose[B_PROPORTION] == 9 )    //Monospaced
                 return FG_MONO;
 
         /* recognize FF_SANS_SERIF, FF_SERIF, FF_SYMBOL and FF_ORNAMENT from sFamilyClass */
-        switch( FACE_PROPERTIES.os2->sFamilyClass >> 8 )
+        switch( faceProperties->os2->sFamilyClass >> 8 )
         {
                 case 1:
                 case 2:
@@ -724,7 +776,7 @@ static FontGroup mapFontGroup( TRUETYPE_VARS )
         }
 
         /* recognize FF_SCRIPT from panose fields */
-        if( FACE_PROPERTIES.os2->panose[B_FAMILY_TYPE] == 2 )   //Script
+        if( faceProperties->os2->panose[B_FAMILY_TYPE] == 2 )   //Script
                 return FG_SCRIPT;
 
         return FG_NON_PORTABLE;
@@ -761,14 +813,8 @@ static FontGroup mapFontGroup( TRUETYPE_VARS )
  *      21.01.23  JK        Initial Revision
  *******************************************************************/
 
-static Boolean getFontID( TRUETYPE_VARS, FontID* fontID ) 
+static Boolean getFontID( TRUETYPE_VARS, const char* familyName, FontID* fontID ) 
 {
-        char  familyName[FID_NAME_LEN];
-
-
-        /* clean up family name */
-        strcpyname( familyName, trueTypeVars->familyName );
-
         /* get FontID from geos.ini */
         if( !InitFileReadInteger( FONTMAPPING_CATEGORY, familyName, fontID ) )
         {
@@ -777,7 +823,7 @@ static Boolean getFontID( TRUETYPE_VARS, FontID* fontID )
         }
 
         /* generate FontID */
-        *fontID = MAKE_FONTID( mapFontGroup( trueTypeVars ), trueTypeVars->familyName );
+        *fontID = MAKE_FONTID( mapFontGroup( &FACE_PROPERTIES ), familyName );
         return FALSE;
 }
 
@@ -950,177 +996,44 @@ static word getNameFromNameTable( TRUETYPE_VARS, char* name, const TT_UShort nam
 #pragma code_seg(ttcharmapper_TEXT)
 void InitConvertHeader( TRUETYPE_VARS, FontHeader* fontHeader )
 {
-        TT_UShort  charIndex;
-        word       geosChar;
-
 
 EC(     ECCheckBounds( (void*)fontHeader ) );
 
         if(fontHeader->FH_initialized) return;
 
-        /* initialize min, max and avg values in fontHeader */
-        fontHeader->FH_minLSB   =  9999;
-        fontHeader->FH_maxBSB   = -9999;
-        fontHeader->FH_minTSB   = -9999;
-        fontHeader->FH_maxRSB   = -9999;
-        fontHeader->FH_descent  = 9999;
-        fontHeader->FH_accent   = 0;
-        fontHeader->FH_ascent   = 0;
+        /* not initialized try loading cache */
+        if(trueTypeVars->cacheFile == NullHandle) {
+                trueTypeVars->cacheFile = TrueType_Cache_Init();
+        }
 
+        if(trueTypeVars->cacheFile != NullHandle) {
+            /* try loading header from cache */
+            if(TrueType_Cache_ReadHeader( 
+                                        trueTypeVars->cacheFile, 
+                                        trueTypeVars->entry.TTOE_fontFileName, 
+					trueTypeVars->entry.TTOE_fontFileSize,
+					trueTypeVars->entry.TTOE_magicWord,
+                                        fontHeader)) 
+                return;	    
+        }
+
+        /* fill font header */
         fontHeader->FH_numChars = CountValidGeosChars( CHAR_MAP, 
                                                        &fontHeader->FH_firstChar, 
                                                        &fontHeader->FH_lastChar ); 
-        fontHeader->FH_defaultChar = GetDefaultChar( trueTypeVars, fontHeader->FH_firstChar );
+        fontHeader->FH_defaultChar = TT_Char_Index( CHAR_MAP, GeosCharToUnicode(
+                        DEFAULT_CHAR ) ) ? DEFAULT_CHAR : fontHeader->FH_firstChar;
         fontHeader->FH_kernCount   = GetKernCount( trueTypeVars );
-
-        for ( geosChar = fontHeader->FH_firstChar; geosChar < fontHeader->FH_lastChar; ++geosChar )
-        {
-                const word  unicode = GeosCharToUnicode( geosChar );
-
-
-                if( !GeosCharMapFlag( geosChar ) )
-                        continue;
-
-                charIndex = TT_Char_Index( CHAR_MAP, unicode );
-                if ( charIndex == 0 )
-                        continue;
-
-                /* load glyph metrics without scaling or hinting */
-                TT_Get_Index_Metrics( FACE, charIndex, &GLYPH_METRICS );
-
-                //h_height -> check
-                if( unicode == C_LATIN_CAPITAL_LETTER_H )
-                        fontHeader->FH_h_height = GLYPH_BBOX.yMax;
-
-                //x_height -> check
-                if ( unicode == C_LATIN_SMALL_LETTER_X )
-                        fontHeader->FH_x_height = GLYPH_BBOX.yMax;
-        
-                //ascender -> check
-                if ( unicode == C_LATIN_SMALL_LETTER_D )
-                        fontHeader->FH_ascender = GLYPH_BBOX.yMax;
-
-                /* scan xMin -> check */
-                if( fontHeader->FH_minLSB > GLYPH_BBOX.xMin )
-                        fontHeader->FH_minLSB = GLYPH_BBOX.xMin;
-
-                /* scan xMax -> check */
-                if ( fontHeader->FH_maxRSB < GLYPH_BBOX.xMax )
-                        fontHeader->FH_maxRSB = GLYPH_BBOX.xMax;
-
-                /* scan yMin -> check */
-                if ( fontHeader->FH_maxBSB < -GLYPH_BBOX.yMin )
-                        fontHeader->FH_maxBSB = -GLYPH_BBOX.yMin;
-
-                /* scan yMax -> check */
-                if ( fontHeader->FH_minTSB < GLYPH_BBOX.yMax )
-                        fontHeader->FH_minTSB = GLYPH_BBOX.yMax;
-
-                /* check */
-                if ( GeosCharMapFlag( geosChar ) & ( CMF_ASCENT | CMF_CAP ) )
-                        if ( fontHeader->FH_ascent < GLYPH_BBOX.yMax )
-                                fontHeader->FH_ascent = GLYPH_BBOX.yMax;
-
-                /* check */
-                if ( GeosCharMapFlag( geosChar ) == CMF_ACCENT )
-                        if ( fontHeader->FH_accent < GLYPH_BBOX.yMax )
-                                fontHeader->FH_accent = GLYPH_BBOX.yMax;
-        }
-
-        fontHeader->FH_descender  = FACE_PROPERTIES.os2->sTypoDescender;
-        fontHeader->FH_descent    = -FACE_PROPERTIES.os2->sTypoDescender;
-        fontHeader->FH_avgwidth   = FACE_PROPERTIES.os2->xAvgCharWidth;
-        fontHeader->FH_maxwidth   = FACE_PROPERTIES.horizontal->advance_Width_Max;
-        fontHeader->FH_accent     = fontHeader->FH_accent - fontHeader->FH_ascent;    
-        fontHeader->FH_baseAdjust = BASELINE( UNITS_PER_EM ) - fontHeader->FH_ascent - fontHeader->FH_accent;
-        fontHeader->FH_height     = fontHeader->FH_maxBSB + fontHeader->FH_ascent + DESCENT( UNITS_PER_EM ) - SAFETY( UNITS_PER_EM );
-        fontHeader->FH_minTSB     = fontHeader->FH_minTSB - BASELINE( UNITS_PER_EM );
-        fontHeader->FH_maxBSB     = fontHeader->FH_maxBSB - ( DESCENT( UNITS_PER_EM ) - SAFETY( UNITS_PER_EM ) );
-        fontHeader->FH_underPos   = DEFAULT_UNDER_POSITION( UNITS_PER_EM ) + fontHeader->FH_accent + fontHeader->FH_ascent;
-        fontHeader->FH_underThick = DEFAULT_UNDER_THICK( UNITS_PER_EM );
-        
-        if( fontHeader->FH_x_height > 0 )
-                fontHeader->FH_strikePos = 3 * fontHeader->FH_x_height / 5;
-        else
-                fontHeader->FH_strikePos = 3 * fontHeader->FH_ascent / 5;
-
         fontHeader->FH_initialized = TRUE;
+
+        TrueType_Cache_WriteHeader(
+                                trueTypeVars->cacheFile, 
+                                trueTypeVars->entry.TTOE_fontFileName, 
+				trueTypeVars->entry.TTOE_fontFileSize,
+				trueTypeVars->entry.TTOE_magicWord,
+                                fontHeader);
 }
 #pragma code_seg()
-
-/********************************************************************
- *                      GetDefaultChar
- ********************************************************************
- * SYNOPSIS:       Determines the default character for a given TrueType 
- *                 font, verifying if the standard default character is 
- *                 available in the font's character map.
- * 
- * PARAMETERS:     TRUETYPE_VARS
- *                    Cached variables needed by the driver.
- *                 char firstChar
- *                    The fallback character to use if the standard default 
- *                    character is not present in the font.
- * 
- * RETURNS:        char
- *                    The character to be used as the default. Returns 
- *                    DEFAULT_DEFAULT_CHAR if it exists in the font, 
- *                    otherwise returns firstChar.
- * 
- * STRATEGY:       - Check if the default character (DEFAULT_DEFAULT_CHAR) 
- *                   is present in the font's character map.
- *                 - If it exists, return DEFAULT_DEFAULT_CHAR.
- *                 - Otherwise, return the provided firstChar as the fallback.
- * 
- * REVISION HISTORY:
- *      Date      Name      Description
- *      ----      ----      -----------
- *      23.04.23  JK        Initial Revision
- *******************************************************************/
-
-static char GetDefaultChar( TRUETYPE_VARS, char firstChar )
-{
-        if ( !TT_Char_Index( CHAR_MAP, GeosCharToUnicode( DEFAULT_DEFAULT_CHAR ) ) )
-                return firstChar;  
-
-        return DEFAULT_DEFAULT_CHAR; 
-}
-
-
-/********************************************************************
- *                      activateBytecodeInterpreter
- ********************************************************************
- * SYNOPSIS:       Activates or determines if the bytecode interpreter 
- *                 should be active for the TrueType font driver. Reads 
- *                 the configuration setting from geos.ini.
- * 
- * PARAMETERS:     None
- * 
- * RETURNS:        Boolean
- *                    TRUE if the bytecode interpreter should be active 
- *                    (default behavior) or the value retrieved from the 
- *                    initialization file if it is successfully read.
- * 
- * STRATEGY:       - Attempt to read the BYTECODEINTERPRETER_KEY from the 
- *                   initialization file under the TTFDRIVER_CATEGORY.
- *                 - If the key is successfully read, return the retrieved value.
- *                 - If reading fails, return TRUE as the default behavior.
- * 
- * REVISION HISTORY:
- *      Date      Name      Description
- *      ----      ----      -----------
- *      17.11.24  jk        Initial Revision
- *******************************************************************/
-
-static Boolean activateBytecodeInterpreter()
-{
-        Boolean  bytecodeInterpreterActive;
-
-
-        if( !InitFileReadBoolean( TTFDRIVER_CATEGORY, BYTECODEINTERPRETER_KEY, &bytecodeInterpreterActive ) )
-                return bytecodeInterpreterActive;
-
-        return TRUE;
-}
 
 
 /********************************************************************
@@ -1154,55 +1067,101 @@ static Boolean activateBytecodeInterpreter()
  *      11/08/23  JK        Initial Revision
  *******************************************************************/
 #pragma code_seg(ttcharmapper_TEXT)
-word GetKernCount( TRUETYPE_VARS )
+word
+GetKernCount( TRUETYPE_VARS )
 {
         TT_Kerning        kerningDir;
         word              table;
-        TT_Kern_0_Pair*   pairs;
         word              numGeosKernPairs = 0;
         LookupEntry*      indices;
+        const word        minKernValue = UNITS_PER_EM / KERN_VALUE_DIVIDENT;
 
         if( TT_Load_Kerning_Directory( FACE, &kerningDir ) )
                 return 0;
 
         if( kerningDir.nTables == 0 )
-                return 0;        
+        {
+                TT_Kerning_Directory_Done( &kerningDir );
+                return 0;
+        }
 
-        /* get pointer to lookup table */
         indices = GEO_LOCK( LOOKUP_TABLE );
 EC(     ECCheckBounds( indices ) );
 
-        /* search for format 0 subtable */
         for( table = 0; table < kerningDir.nTables; ++table )
         {
-                word i;
-                word minKernValue = UNITS_PER_EM / KERN_VALUE_DIVIDENT;
+                TT_Kern_Subtable* sub = &kerningDir.tables[table];
+                TT_Error error;
+                TT_UShort total, done, chunk, count, i;
+                word valid = 0;
+                Boolean partial;
+                TT_Kern_0_Pair* pairs;
 
-                if( TT_Load_Kerning_Table( FACE, &kerningDir, table ) )
+                if( sub->format != 0 )
                         continue;
 
-                if( kerningDir.tables->format != 0 )
+                error = TT_Load_Kerning_Table( FACE, &kerningDir, table );
+                if( error && error != TT_Err_Out_Of_Memory )
                         continue;
 
-                pairs = GEO_LOCK( kerningDir.tables->t.kern0.pairsBlock );
+                /* Subtable_Load_0 preserves nPairs on allocation failure. */
+                total   = sub->t.kern0.nPairs;
+                partial = (error != TT_Err_Ok);
+                chunk   = partial ? total / 2 : total;
+                if( chunk == 0 )
+                        chunk = 1;
 
-                for( i = 0; i < kerningDir.tables->t.kern0.nPairs; ++i )
+                done = 0;
+                while( done < total )
                 {
-                        if( ABS( pairs[i].value ) < minKernValue )
-                                continue;
+                        count = total - done;
+                        if( count > chunk )
+                                count = chunk;
 
-                        if ( GetGEOSCharForIndex( indices, pairs[i].left ) && 
-                             GetGEOSCharForIndex( indices, pairs[i].right ) )
-                                ++numGeosKernPairs;
+                        if( partial )
+                        {
+                                error = TT_Load_Kerning_Table_Range(
+                                        FACE, sub, done, count );
+                                if( error )
+                                {
+                                        if( error != TT_Err_Out_Of_Memory || count == 1 )
+                                                break;
+                                        chunk = count / 2;
+                                        continue;
+                                }
+                        }
+
+                        pairs = GEO_LOCK( sub->t.kern0.pairsBlock );
+EC(                     ECCheckBounds( pairs ) );
+                        if( !pairs )
+                                break;
+
+                        for( i = 0; i < count; ++i )
+                        {
+                                if( ABS( pairs[i].value ) > minKernValue &&
+                                    GetGEOSCharForIndex( indices, pairs[i].left ) &&
+                                    GetGEOSCharForIndex( indices, pairs[i].right ) )
+                                        ++valid;
+                        }
+
+                        GEO_UNLOCK( sub->t.kern0.pairsBlock );
+                        done += count;
                 }
 
-                GEO_UNLOCK( kerningDir.tables->t.kern0.pairsBlock );
+                /* Do not leave complete subtables allocated; the directory
+                   destructor must not free a block twice. */
+                GEO_FREE( sub->t.kern0.pairsBlock );
+                sub->loaded = FALSE;
+
+                if( done == total )
+                        numGeosKernPairs += valid;
         }
+
         GEO_UNLOCK( LOOKUP_TABLE );
         TT_Kerning_Directory_Done( &kerningDir );
-
         return numGeosKernPairs;
 }
+
 #pragma code_seg()
 
 /*******************************************************************/
@@ -1210,35 +1169,10 @@ EC(     ECCheckBounds( indices ) );
 /* cycle. Therefore, the required functions are reimplemented here.*/
 /*******************************************************************/
 
-static word strlen( const char* str )
-{
-        const char  *s;
 
-        for ( s = str; *s; ++s )
-                ;
-        return( s - str );  
-}
-
-
-static char* strcpy( char* dest, const char* source )
+static void strcopy( char* dest, const char* source )
 {
         while( (*dest++ = *source++) != '\0' );
-        return dest;
-}
-
-
-static void strcpyname( char* dest, const char* source )
-{
-        while( *source != '\0' ) 
-        {
-                if( *source != ' ' ) 
-                {
-                        *dest = *source;
-                        ++dest;
-                }
-                ++source;
-        }
-        *dest = '\0';  // stringending
 }
 
 

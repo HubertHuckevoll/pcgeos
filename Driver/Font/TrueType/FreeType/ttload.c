@@ -25,10 +25,8 @@
 #include "ttmemory.h"
 #include "tttags.h"
 #include "ttload.h"
+#include <geos.h>
 
-/* required by the tracing mode */
-#undef  TT_COMPONENT
-#define TT_COMPONENT      trace_load
 
 /* In all functions, the stream is taken from the 'face' object */
 #define DEFINE_LOCALS           DEFINE_LOAD_LOCALS( face->stream )
@@ -81,9 +79,8 @@
   {
     DEFINE_LOCALS;
 
-    UShort     n, limit;
-    TTableDir  tableDir;
-
+    UShort          n, limit;
+    TTableDir       tableDir;
     PTableDirEntry  entry;
 
 
@@ -93,9 +90,11 @@
     tableDir.version   = GET_Long();
     tableDir.numTables = GET_UShort();
 
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     tableDir.searchRange   = GET_UShort();
     tableDir.entrySelector = GET_UShort();
     tableDir.rangeShift    = GET_UShort();
+#endif
 
     FORGET_Frame();
 
@@ -121,10 +120,15 @@
     limit = face->numTables;
     entry = face->dirTables;
 
+    /* loop through the tables and get all entries */
     for ( n = 0; n < limit; ++n )
-    {                      /* loop through the tables and get all entries */
+    {
       entry->Tag      = GET_Tag4();
+#ifdef TT_CONFIG_OPTION_SUPPORT_CHECKSUM
       entry->CheckSum = GET_ULong();
+#else
+      SKIP( 4 );
+#endif
       entry->Offset   = GET_Long();
       entry->Length   = GET_Long();
 
@@ -175,13 +179,16 @@
 #endif
 
     maxProfile->numGlyphs             = GET_UShort();
-
     maxProfile->maxPoints             = GET_UShort();
     maxProfile->maxContours           = GET_UShort();
     maxProfile->maxCompositePoints    = GET_UShort();
     maxProfile->maxCompositeContours  = GET_UShort();
 
-    maxProfile->maxZones              = GET_UShort();
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
+    maxProfile->maxZones = GET_UShort();
+#else
+    SKIP( 2 );
+#endif
     maxProfile->maxTwilightPoints     = GET_UShort();
 
     maxProfile->maxStorage            = GET_UShort();
@@ -219,8 +226,8 @@
      
     /* We also increase maxPoints and maxContours in order to support */
     /* some broken fonts.                                             */
-    face->maxPoints   += 8;
-    face->maxContours += 4;
+    face->maxPoints   += 4;
+    face->maxContours += 2;
 
     return TT_Err_Ok;
   }
@@ -349,7 +356,6 @@
 #ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     header->Mac_Style       = GET_UShort();
     header->Lowest_Rec_PPEM = GET_UShort();
-
     header->Font_Direction  = GET_Short();
 #else
     SKIP( 6 );
@@ -384,7 +390,7 @@
     DEFINE_LOCALS;
 
     Short          n, num_shorts;
-    UShort         num_shorts_checked, num_longs;
+    UShort         num_longs;
     PLongMetrics   longs;
     PShortMetrics  shorts;
 
@@ -392,12 +398,8 @@
     if ( ( n = TT_LookUp_Table( face, TTAG_hmtx ) ) < 0 )
       return TT_Err_Hmtx_Table_Missing;
 
-    num_longs = face->horizontalHeader.number_Of_HMetrics;
-
-    /* never trust derived values! */
-
-    num_shorts         = face->maxProfile.numGlyphs - num_longs;
-    num_shorts_checked = ( face->dirTables[n].Length - num_longs * 4 ) >> 1;
+    num_longs  = face->horizontalHeader.number_Of_HMetrics;
+    num_shorts = face->maxProfile.numGlyphs - num_longs;
 
     if ( num_shorts < 0 )            /* sanity check */
         return TT_Err_Invalid_Horiz_Metrics;
@@ -411,37 +413,24 @@
       return error;
 
     longs  = (PLongMetrics)GEO_LOCK( face->horizontalHeader.long_metrics_block );
-    shorts = (PShortMetrics)GEO_LOCK( face->horizontalHeader.short_metrics_block );
-
+    
     for ( n = 0; n < num_longs; ++n )
     {
       longs->advance = GET_UShort();
       longs->bearing = GET_Short();
       ++longs;
     }
+    
+    GEO_UNLOCK( face->horizontalHeader.long_metrics_block );
+    
+    shorts = (PShortMetrics)GEO_LOCK( face->horizontalHeader.short_metrics_block );
 
-    /* do we have an inconsistent number of metric values? */
+    for ( n = 0; n < num_shorts; ++n )
+      (shorts)[n] = GET_Short();
 
-    if ( num_shorts > num_shorts_checked )
-    {
-      for ( n = 0; n < num_shorts_checked; ++n )
-        (shorts)[n] = GET_Short();
-
-      /* we fill up the missing left side bearings with the    */
-      /* last valid value. Since this will occur for buggy CJK */
-      /* fonts usually, nothing serious will happen.           */
-
-      for ( n = num_shorts_checked; n < num_shorts; ++n )
-        (shorts)[n] = (shorts)[num_shorts_checked - 1];
-    }
-    else
-    {
-      for ( n = 0; n < num_shorts; ++n )
-        (shorts)[n] = GET_Short();
-    }
+    GEO_UNLOCK( face->horizontalHeader.short_metrics_block );
 
     FORGET_Frame();
-
     return TT_Err_Ok;
   }
 
@@ -508,19 +497,17 @@
 
 #ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     header->Version   = GET_ULong();
-#else
-    SKIP( 4 );
-#endif
     header->Ascender  = GET_Short();
     header->Descender = GET_Short();
     header->Line_Gap  = GET_Short();
+#else
+    SKIP( 10 );
+#endif
 
-    header->advance_Width_Max = GET_UShort();
-
-#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
+    header->advance_Width_Max      = GET_UShort();
     header->min_Left_Side_Bearing  = GET_Short();
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     header->min_Right_Side_Bearing = GET_Short();
-
     header->xMax_Extent            = GET_Short();
     header->caret_Slope_Rise       = GET_Short();
     header->caret_Slope_Run        = GET_Short();
@@ -531,17 +518,13 @@
     header->Reserved2 = GET_Short();
     header->Reserved3 = GET_Short();
     header->Reserved4 = GET_Short();
+
+    header->metric_Data_Format = GET_Short();
 #else
     SKIP( 20 );
 #endif
 
-    header->metric_Data_Format = GET_Short();
     header->number_Of_HMetrics = GET_UShort();
-
-    FORGET_Frame();
-
-    header->long_metrics_block  = NullHandle;
-    header->short_metrics_block = NullHandle;
 
     /* Now try to load the corresponding metrics */
 
@@ -671,7 +654,12 @@
     names = &face->nameTable;
 
     /* Load the initial names data. */
-    names->format         = GET_UShort();
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
+    names->format = GET_UShort();
+#else
+    SKIP( 2 );
+#endif
+
     names->numNameRecords = GET_UShort();
     names->storageOffset  = GET_UShort();
 
@@ -727,7 +715,7 @@
       for ( i = 0; i < names->numNameRecords; ++i )
       {
         namerec = names->names + i;
-        namerec->string = storage + names->names[i].stringOffset;
+        namerec->string = storage + namerec->stringOffset;
 
 /* It is possible (but rather unlikely) that a new platform ID will be */
 /* added by Apple, so we can't rule out IDs > 3.                       */
@@ -754,12 +742,12 @@
  *
  *  Input  :  face     face table to look for
  *
- *  Output :  TT_Err_Ok.
+ *  Output :  void.
  *
  ******************************************************************/
 
   LOCAL_FUNC
-  TT_Error  Free_TrueType_Names( PFace  face )
+  void  Free_TrueType_Names( PFace  face )
   {
     TName_Table*  names = &face->nameTable;
 
@@ -771,10 +759,10 @@
     FREE( names->storage );
 
     names->numNameRecords = 0;
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     names->format         = 0;
+#endif
     names->storageOffset  = 0;
-
-    return TT_Err_Ok;
   }
 
 
@@ -799,11 +787,7 @@
 
 
     if ( ( n = TT_LookUp_Table( face, TTAG_cvt ) ) < 0 )
-    {
-      face->cvtSize = 0;
-      face->cvt     = NULL;
       return TT_Err_Ok;
-    }
 
     face->cvtSize = face->dirTables[n].Length >> 1;
 
@@ -845,11 +829,10 @@
   {
     DEFINE_LOCALS;
 
-    Long   off, table_start;
+    Long   off, table_start, entry_offset;
     Short  n, limit;
 
-    TCMapDir       cmap_dir;
-    TCMapDirEntry  entry_;
+    UShort         numCMaps;
     PCMapTable     cmap;
 
 
@@ -862,20 +845,18 @@
          ( ACCESS_Frame( 4 ) ) )           /* 4 bytes cmap header */
       return error;
 
-    cmap_dir.tableVersionNumber = GET_UShort();
-    cmap_dir.numCMaps           = GET_UShort();
+    SKIP( 2 );
+    numCMaps   = GET_UShort();
 
     FORGET_Frame();
 
     off = FILE_Pos();  /* save offset to cmapdir[] which follows */
 
     /* save space in face table for cmap tables */
-    if ( ALLOC_ARRAY( face->cMaps,
-                      cmap_dir.numCMaps,
-                      TCMapTable ) )
+    if ( ALLOC_ARRAY( face->cMaps, numCMaps, TCMapTable ) )
       return error;
 
-    face->numCMaps = cmap_dir.numCMaps;
+    face->numCMaps = numCMaps;
 
     limit = face->numCMaps;
     cmap  = face->cMaps;
@@ -887,22 +868,23 @@
 
       /* extra code using entry_ for platxxx could be cleaned up later */
       cmap->loaded             = FALSE;
-      cmap->platformID         = entry_.platformID         = GET_UShort();
-      cmap->platformEncodingID = entry_.platformEncodingID = GET_UShort();
-
-      entry_.offset = GET_Long();
+      cmap->platformID         = GET_UShort();
+      cmap->platformEncodingID = GET_UShort();
+      entry_offset             = GET_Long();
 
       FORGET_Frame();
 
       off = FILE_Pos();
 
-      if ( FILE_Seek( table_start + entry_.offset ) ||
+      if ( FILE_Seek( table_start + entry_offset ) ||
            ACCESS_Frame( 6 ) )
         return error;
 
       cmap->format  = GET_UShort();
       cmap->length  = GET_UShort();
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
       cmap->version = GET_UShort();
+#endif
 
       FORGET_Frame();
 
@@ -937,34 +919,22 @@
 
 
     /* The font program is optional */
-    if ( ( n = TT_LookUp_Table( face, TTAG_fpgm ) ) < 0 )
-    {
-      face->fontProgram = NULL;
-      face->fontPgmSize = 0;
-    }
-    else
+    if ( ( n = TT_LookUp_Table( face, TTAG_fpgm ) ) >= 0 )
     {
       face->fontPgmSize = face->dirTables[n].Length;
 
-      if ( ALLOC( face->fontProgram,
-                  face->fontPgmSize )              ||
+      if ( ALLOC( face->fontProgram, face->fontPgmSize ) ||
            FILE_Read_At( face->dirTables[n].Offset,
                          (void*)face->fontProgram,
                          face->fontPgmSize )       )
         return error;
     }
 
-    if ( ( n = TT_LookUp_Table( face, TTAG_prep ) ) < 0 )
-    {
-      face->cvtProgram = NULL;
-      face->cvtPgmSize = 0;
-    }
-    else
+    if ( ( n = TT_LookUp_Table( face, TTAG_prep ) ) >= 0 )
     {
       face->cvtPgmSize = face->dirTables[n].Length;
 
-      if ( ALLOC( face->cvtProgram,
-                  face->cvtPgmSize )               ||
+      if ( ALLOC( face->cvtProgram, face->cvtPgmSize ) ||
            FILE_Read_At( face->dirTables[n].Offset,
                          (void*)face->cvtProgram,
                          face->cvtPgmSize )        )
@@ -1002,7 +972,6 @@
     if ( ( i = TT_LookUp_Table( face, TTAG_OS2 ) ) < 0 )
     {
       face->os2.version = 0xFFFF;
-      error = TT_Err_Ok;
       return TT_Err_Ok;
     }
 
@@ -1015,10 +984,10 @@
     os2->version             = GET_UShort();
     os2->xAvgCharWidth       = GET_Short();
     os2->usWeightClass       = GET_UShort();
-    os2->usWidthClass        = GET_UShort();
-    os2->fsType              = GET_Short();
 
 #ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
+    os2->usWidthClass        = GET_UShort();
+    os2->fsType              = GET_Short();
     os2->ySubscriptXSize     = GET_Short();
     os2->ySubscriptYSize     = GET_Short();
     os2->ySubscriptXOffset   = GET_Short();
@@ -1030,7 +999,7 @@
     os2->yStrikeoutSize      = GET_Short();
     os2->yStrikeoutPosition  = GET_Short();
 #else
-    SKIP( 20 );
+    SKIP( 24 );
 #endif
 
     os2->sFamilyClass        = GET_Short();
@@ -1059,32 +1028,37 @@
 #endif
 
     os2->sTypoAscender       = GET_Short();
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     os2->sTypoDescender      = GET_Short();
     os2->sTypoLineGap        = GET_Short();
+#else
+    SKIP( 4 );
+#endif
     os2->usWinAscent         = GET_UShort();
     os2->usWinDescent        = GET_UShort();
 
     FORGET_Frame();
 
-#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
-    if ( os2->version >= 0x0001 )
+    if ( os2->version >= 0x0002 )
     {
-      /* only version 1 tables */
 
-      if ( ACCESS_Frame( 8 ) )  /* read into frame */
+      /* only version 2 tables */
+      if ( ACCESS_Frame( 12 ) )  /* read into frame */
         return error;
 
+
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
       os2->ulCodePageRange1 = GET_ULong();
       os2->ulCodePageRange2 = GET_ULong();
+#else
+      SKIP( 8 );
+#endif
+
+      os2->sxHeight = GET_Short();
+      os2->sCapHeight = GET_Short();   
 
       FORGET_Frame();
     }
-    else
-    {
-      os2->ulCodePageRange1 = 0;
-      os2->ulCodePageRange2 = 0;
-    }
-#endif
     
     return TT_Err_Ok;
   }
@@ -1115,9 +1089,16 @@
     if ( ( i = TT_LookUp_Table( face, TTAG_post ) ) < 0 )
       return TT_Err_Post_Table_Missing;
 
+#ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     if ( FILE_Seek( face->dirTables[i].Offset ) ||
          ACCESS_Frame( 32 ) )
       return error;
+#else
+    if ( FILE_Seek( face->dirTables[i].Offset + 12 ) ||
+         ACCESS_Frame( 4 ) )
+      return error;
+#endif
+
 
     /* read frame data into face table */
 
@@ -1126,11 +1107,9 @@
     post->italicAngle        = GET_ULong();
     post->underlinePosition  = GET_Short();
     post->underlineThickness = GET_Short();
-#else
-    SKIP( 12 );
 #endif
 
-    post->isFixedPitch       = GET_ULong();
+    post->isFixedPitch       = GET_ULong() != 0;
 
 #ifdef TT_CONFIG_OPTION_SUPPORT_OPTIONAL_FIELDS
     post->minMemType42       = GET_ULong();

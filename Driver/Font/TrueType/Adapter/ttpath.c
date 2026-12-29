@@ -25,22 +25,14 @@
 
 
 /*
- * macros
- */
-
-#define WW_FIXED_TO_WWFIXEDASDWORD( value )     ( (dword) ( (((dword)value.WWF_int) << 16) | value.WWF_frac ) )
-
-#define ROUND_WWFIXED( value )    ( value & 0xffff ? ( value >> 16 ) + 1 : value >> 16 )
-
-/*
  * types
  */
 
-typedef void  Function_MoveTo( Handle han, TT_Vector* vec );
+typedef void  Function_MoveTo( Handle han, const TT_Vector* vec );
 
-typedef void  Function_LineTo( Handle han, TT_Vector* vec );
+typedef void  Function_LineTo( Handle han, const TT_Vector* vec );
 
-typedef void  Function_ConicTo( Handle han, TT_Vector* v_control, TT_Vector* vec );
+typedef void  Function_ConicTo( Handle han, const TT_Vector* v_control, const TT_Vector* vec );
 
 
 /*
@@ -67,25 +59,25 @@ static void ConvertOutline( Handle            handle,
                             TT_Outline*       outline, 
                             RenderFunctions*  functions );
 
-static void _near MoveTo( Handle handle, TT_Vector* vec );
+static void _near MoveTo( Handle handle, const TT_Vector* vec );
 
-static void _near RegionPathMoveTo( Handle handle, TT_Vector* vec );
+static void _near RegionPathMoveTo( Handle handle, const TT_Vector* vec );
 
-static void _near LineTo( Handle handle, TT_Vector* vec );
+static void _near LineTo( Handle handle, const TT_Vector* vec );
 
-static void _near RegionPathLineTo( Handle handle, TT_Vector* vec );
+static void _near RegionPathLineTo( Handle handle, const TT_Vector* vec );
 
-static void _near ConicTo( Handle handle, TT_Vector* v_control, TT_Vector* vec );
+static void _near ConicTo( Handle handle, const TT_Vector* v_control, const TT_Vector* vec );
 
-static void _near RegionPathConicTo( Handle handle, TT_Vector* v_control, TT_Vector* vec );
+static void _near RegionPathConicTo( Handle handle, const TT_Vector* v_control, const TT_Vector* vec );
 
 static void WriteComment( TRUETYPE_VARS, GStateHandle gstate );
 
-static void CalcScaleAndScaleOutline( TRUETYPE_VARS );
+static void CalcScaleAndScaleOutline( TRUETYPE_VARS, TT_Outline* outline );
+static void CalcScaleAndScaleOutline( TRUETYPE_VARS, TT_Outline* outline );
 
 static void InitDriversTransformMatrix( TRUETYPE_VARS,
                                         TransformMatrix*  transMatrix,
-                                        FontHeader*       fontHeader,
                                         WWFixedAsDWord    pointSize,
                                         TextStyle         stylesToImplement,
                                         Byte              width,
@@ -138,11 +130,14 @@ void _pascal TrueType_Gen_Path(
         TrueTypeVars*          trueTypeVars;
         TrueTypeOutlineEntry*  trueTypeOutline;
         FontHeader*            fontHeader;
+        TT_Outline*            outline;
         TransMatrix            transMatrix;
         TT_UShort              charIndex;
         WWFixedAsDWord         pointSize;
         XYValueAsDWord         cursorPos;
         word                   baseline;
+        WWFixedAsDWord         widthScale;
+        byte                   percentage;
         RenderFunctions        renderFunctions;
 
 
@@ -170,21 +165,19 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
 
         InitConvertHeader(trueTypeVars, fontHeader);
 
-        TT_New_Glyph( FACE, &GLYPH );
-
         /* get TT char index */
         charIndex = TT_Char_Index( CHAR_MAP, GeosCharToUnicode( character ) );
         if( charIndex == 0 )
                 goto Fail;
-
+        
         /* write prologue */
         if( pathFlags & FGPF_SAVE_STATE )
                 GrSaveState( gstate );
-
+        
         /* load glyph and scale its outline to 1000 units per em */
-        TT_Load_Glyph( INSTANCE, GLYPH, charIndex, 0 );
-        TT_Get_Glyph_Outline( GLYPH, &OUTLINE );
-        CalcScaleAndScaleOutline( trueTypeVars );
+        TT_Load_Glyph( INSTANCE, GLYPH, charIndex, TTLOAD_HINT_GLYPH );
+        outline = TT_Get_Glyph_Outline( GLYPH );
+        CalcScaleAndScaleOutline( trueTypeVars, outline );
 
         /* write comment with glyph parameters */
         WriteComment( trueTypeVars, gstate );
@@ -202,7 +195,7 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
 	/* in reverse order. Step 5 is, of course, already in the GState.  */
 
         /* calculate baseline for further use */
-        baseline = fontHeader->FH_accent + fontHeader->FH_ascent;
+        baseline = FACE_PROPERTIES.os2->usWinAscent;
 
         /* translate by current cursor position */
         cursorPos = GrGetCurPos( gstate );
@@ -226,6 +219,20 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
 
         /* calculate transformation matrix and apply it */
         CalcTransformMatrix( &transMatrix, pointSize, stylesToImplement );
+        /* Native character metrics already include width and weight. Apply
+         * the same percentages to the outline's horizontal axis so shape and
+         * advance stay consistent. Keep the italic shear separate. Skip normal
+         * (100%) values to avoid a division and multiply for each attribute. */
+        widthScale = MakeWWFixed(transMatrix.TM_e11.WWF_int) +
+                     transMatrix.TM_e11.WWF_frac;
+        percentage = GrGetFontWidth(gstate);
+        if (percentage != FWI_MEDIUM)
+                widthScale = MUL_100_WWFIXED(widthScale, percentage);
+        percentage = GrGetFontWeight(gstate);
+        if (percentage != FW_NORMAL)
+                widthScale = MUL_100_WWFIXED(widthScale, percentage);
+        transMatrix.TM_e11.WWF_int = IntegerOf(widthScale);
+        transMatrix.TM_e11.WWF_frac = FractionOf(widthScale);
         GrApplyTransform( gstate, &transMatrix );
 
         /* set render functions */
@@ -234,13 +241,11 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
         renderFunctions.Proc_ConicTo = ConicTo;
         
         /* convert outline into GrDraw...() calls */
-        ConvertOutline( gstate, &OUTLINE, &renderFunctions );
+        ConvertOutline( gstate, outline, &renderFunctions );
 
         /* write epilogue */
         if( pathFlags & FGPF_SAVE_STATE )
                 GrRestoreState( gstate );
-
-        TT_Done_Glyph( GLYPH );
 
 Fail:
         TrueType_Unlock_Face( trueTypeVars );
@@ -289,11 +294,11 @@ void _pascal TrueType_Gen_In_Region(
         TrueTypeVars*          trueTypeVars;
         FontHeader*            fontHeader;
         TrueTypeOutlineEntry*  trueTypeOutline;
+        TT_Outline*            outline;
         TT_UShort              charIndex;
         RenderFunctions        renderFunctions;
         TransformMatrix        transform;
         XYValueAsDWord         cursorPos;
-        XYValueAsDWord         result;
         TT_Matrix              flipMatrix = HORIZONTAL_FLIP_MATRIX;
 
 
@@ -325,31 +330,29 @@ EC(     ECCheckBounds( (void*)fontHeader ) );
                 goto Fail;
 
         /* load glyph */
-        TT_New_Glyph( FACE, &GLYPH );
         TT_Load_Glyph( INSTANCE, GLYPH, charIndex, 0 );
-        TT_Get_Glyph_Outline( GLYPH, &OUTLINE );
+        outline = TT_Get_Glyph_Outline( GLYPH );
 
         /* store font matrix */
-        InitDriversTransformMatrix( trueTypeVars, &transform, fontHeader, pointSize, stylesToImplement, width, weight );
+        InitDriversTransformMatrix( trueTypeVars, &transform, pointSize, stylesToImplement, width, weight );
         CalcDriversTransformMatrix( &transform, gstate, GrGetWinHandle( gstate ) );
 
         /* get current cursor position */
         cursorPos = GrGetCurPos( gstate );
-        result = GrTransform( gstate, DWORD_X(cursorPos), DWORD_Y(cursorPos) );
-        
+        cursorPos = GrTransform( gstate, DWORD_X(cursorPos), DWORD_Y(cursorPos) );
+
         /* transform glyphs outline */
-        TT_Transform_Outline( &OUTLINE, &transform.TM_matrix );
-        TT_Transform_Outline( &OUTLINE, &flipMatrix );
-        TT_Translate_Outline( &OUTLINE, DWORD_X(result) + transform.TM_heightX + transform.TM_scriptX, 
-                                        DWORD_Y(result) + transform.TM_heightY + transform.TM_scriptY );
+        TT_Transform_Outline( outline, &transform.TM_matrix );
+        TT_Transform_Outline( outline, &flipMatrix );
+        TT_Translate_Outline( outline, DWORD_X(cursorPos) + transform.TM_heightX + transform.TM_scriptX, 
+                                        DWORD_Y(cursorPos) + transform.TM_heightY + transform.TM_scriptY );
+
         /* set render functions */
         renderFunctions.Proc_MoveTo  = RegionPathMoveTo;
         renderFunctions.Proc_LineTo  = RegionPathLineTo;
         renderFunctions.Proc_ConicTo = RegionPathConicTo;
 
-        ConvertOutline( regionPath, &OUTLINE, &renderFunctions );
-
-        TT_Done_Glyph( GLYPH );
+        ConvertOutline( regionPath, outline, &renderFunctions );
 
 Fail:
         TrueType_Unlock_Face( trueTypeVars );
@@ -403,18 +406,16 @@ EC(     ECCheckBounds( (void*)outline ) );
                 if ( last < first )
                         return;
 
-                limit     = outline->points + last;
-                v_start   = outline->points[first];
-                v_last    = outline->points[last];
-
-                v_control = v_start;
-
-                point = outline->points + first;
-                tags  = outline->flags  + first;
-
+                limit   = outline->points + last;
+                v_start = outline->points[first];
+                point   = outline->points + first;
+                tags    = outline->flags  + first;
+                
                 /* check first point to determine origin */
-                if ( *tags & CURVE_TAG_CONIC )
+                if ( !(*tags & CURVE_TAG_ON ) )
                 {
+                        v_last = outline->points[last];
+
                         /* first point is conic control. Yes, this happens. */
                         if ( outline->flags[last] & CURVE_TAG_ON )
                         {
@@ -449,8 +450,7 @@ EC(     ECCheckBounds( (void*)outline ) );
                         }
 
                         case CURVE_TAG_CONIC:  /* consume conic arcs */
-                                v_control.x = point->x;
-                                v_control.y = point->y;
+                                v_control = *point;
 
                         Do_Conic:
                                 if ( point < limit )
@@ -462,8 +462,7 @@ EC(     ECCheckBounds( (void*)outline ) );
                                         ++point;
                                         ++tags;
 
-                                        vec.x = point->x;
-                                        vec.y = point->y;
+                                        vec = *point;
 
                                         if (  *tags & CURVE_TAG_ON )
                                         {
@@ -508,7 +507,7 @@ EC(     ECCheckBounds( (void*)outline ) );
  *      18/11/23  JK        Initial Revision
  *******************************************************************/
 
-static void _near MoveTo( Handle handle, TT_Vector* vec )
+static void _near MoveTo( Handle handle, const TT_Vector* vec )
 {
         GrMoveTo( (GStateHandle) handle, vec->x, vec->y );
 }
@@ -531,7 +530,7 @@ static void _near MoveTo( Handle handle, TT_Vector* vec )
  *      14/03/24  JK        Initial Revision
  *******************************************************************/
 
-static void _near RegionPathMoveTo( Handle handle, TT_Vector* vec )
+static void _near RegionPathMoveTo( Handle handle, const TT_Vector* vec )
 {
         GrRegionPathMovePen( handle, vec->x, vec->y );
 }
@@ -554,7 +553,7 @@ static void _near RegionPathMoveTo( Handle handle, TT_Vector* vec )
  *      18/11/23  JK        Initial Revision
  *******************************************************************/
 
-static void _near LineTo( Handle handle, TT_Vector* vec )
+static void _near LineTo( Handle handle, const TT_Vector* vec )
 {
         GrDrawLineTo( (GStateHandle) handle, vec->x, vec->y );
 }
@@ -577,7 +576,7 @@ static void _near LineTo( Handle handle, TT_Vector* vec )
  *      14/03/24  JK        Initial Revision
  *******************************************************************/
 
-static void _near RegionPathLineTo( Handle handle, TT_Vector* vec )
+static void _near RegionPathLineTo( Handle handle, const TT_Vector* vec )
 {
         GrRegionPathDrawLineTo( handle, vec->x, vec->y );
 }
@@ -601,7 +600,7 @@ static void _near RegionPathLineTo( Handle handle, TT_Vector* vec )
  *      18/11/23  JK        Initial Revision
  *******************************************************************/
 
-static void _near ConicTo( Handle handle, TT_Vector* v_control, TT_Vector* vec )
+static void _near ConicTo( Handle handle, const TT_Vector* v_control, const TT_Vector* vec )
 {
         Point p[3];
 
@@ -633,7 +632,7 @@ static void _near ConicTo( Handle handle, TT_Vector* v_control, TT_Vector* vec )
  *      14/03/24  JK        Initial Revision
  *******************************************************************/
 
-static void _near RegionPathConicTo( Handle handle, TT_Vector* v_control, TT_Vector* vec )
+static void _near RegionPathConicTo( Handle handle, const TT_Vector* v_control, const TT_Vector* vec )
 {
         Point p[3];
 
@@ -670,6 +669,7 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
                                  TextStyle       stylesToImplement )
 {
         WWFixedAsDWord scaleFactor = GrUDivWWFixed( pointSize, MakeWWFixed( STANDARD_GRIDSIZE ) );
+        WWFixedAsDWord heightScale = scaleFactor;
 
         transMatrix->TM_e11.WWF_frac = FractionOf( scaleFactor );
         transMatrix->TM_e11.WWF_int  = IntegerOf( scaleFactor );
@@ -677,8 +677,8 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
         transMatrix->TM_e12.WWF_int  = 0;
         transMatrix->TM_e21.WWF_frac = 0;
         transMatrix->TM_e21.WWF_int  = 0;
-        transMatrix->TM_e22.WWF_frac = FractionOf( scaleFactor );
-        transMatrix->TM_e22.WWF_int  = IntegerOf( scaleFactor );
+        transMatrix->TM_e22.WWF_frac = FractionOf( heightScale );
+        transMatrix->TM_e22.WWF_int  = IntegerOf( heightScale );
         transMatrix->TM_e31.DWF_frac = 0;
         transMatrix->TM_e31.DWF_int  = 0;
         transMatrix->TM_e32.DWF_frac = 0;
@@ -699,9 +699,15 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
 
 
                 scaleFactor = GrMulWWFixed( scaleFactor, SCRIPT_FACTOR );
+                /* Scale script height from the original size. The horizontal
+                 * scale can include fake bold; reusing it would make script
+                 * text taller. Keep Y independent, as in the region renderer. */
+                heightScale = GrMulWWFixed( heightScale, SCRIPT_FACTOR );
 
-                transMatrix->TM_e11.WWF_frac = transMatrix->TM_e22.WWF_frac = FractionOf( scaleFactor );
-                transMatrix->TM_e11.WWF_int  = transMatrix->TM_e22.WWF_int  = IntegerOf( scaleFactor );
+                transMatrix->TM_e11.WWF_frac = FractionOf( scaleFactor );
+                transMatrix->TM_e11.WWF_int  = IntegerOf( scaleFactor );
+                transMatrix->TM_e22.WWF_frac = FractionOf( heightScale );
+                transMatrix->TM_e22.WWF_int  = IntegerOf( heightScale );
 
                 if( stylesToImplement & TS_SUPERSCRIPT )
                         translation = GrMulWWFixed( SUPERSCRIPT_OFFSET, (dword)STANDARD_GRIDSIZE << 16 );
@@ -744,17 +750,18 @@ static void CalcTransformMatrix( TransMatrix*    transMatrix,
 #define NUM_PARAMS              6
 static void WriteComment( TRUETYPE_VARS, GStateHandle gstate )
 {
-        word            params[NUM_PARAMS];
+        word              params[NUM_PARAMS];
+        TT_Glyph_Metrics  glyphMetrics;
        
 
-        TT_Get_Glyph_Metrics( GLYPH, &GLYPH_METRICS );
+        TT_Get_Glyph_Metrics( GLYPH, &glyphMetrics );
 
-        params[0] = SCALE_WORD( GLYPH_METRICS.advance, SCALE_WIDTH ) >> 16;
+        params[0] = SCALE_WORD( glyphMetrics.advance, SCALE_WIDTH ) >> 16;
         params[1] = 0;
-        params[2] = SCALE_WORD( GLYPH_BBOX.xMin, SCALE_WIDTH ) >> 16;
-        params[3] = SCALE_WORD( GLYPH_BBOX.yMin, SCALE_HEIGHT ) >> 16;
-        params[4] = SCALE_WORD( GLYPH_BBOX.xMax, SCALE_WIDTH ) >> 16;
-        params[5] = SCALE_WORD( GLYPH_BBOX.yMax, SCALE_HEIGHT ) >> 16;
+        params[2] = SCALE_WORD( glyphMetrics.bbox.xMin, SCALE_WIDTH ) >> 16;
+        params[3] = SCALE_WORD( glyphMetrics.bbox.yMin, SCALE_HEIGHT ) >> 16;
+        params[4] = SCALE_WORD( glyphMetrics.bbox.xMax, SCALE_WIDTH ) >> 16;
+        params[5] = SCALE_WORD( glyphMetrics.bbox.yMax, SCALE_HEIGHT ) >> 16;
 
         GrComment( gstate, params, NUM_PARAMS * sizeof( word ) );
 }
@@ -776,14 +783,15 @@ static void WriteComment( TRUETYPE_VARS, GStateHandle gstate )
  *      18/11/23  JK        Initial Revision
  *******************************************************************/
 
-static void CalcScaleAndScaleOutline( TRUETYPE_VARS )
+static void CalcScaleAndScaleOutline( TRUETYPE_VARS, 
+                                      TT_Outline* outline )
 {
         TT_Matrix      scaleMatrix = { 0, 0, 0, 0 };
 
 
         SCALE_HEIGHT = SCALE_WIDTH = scaleMatrix.xx = scaleMatrix.yy = GrUDivWWFixed( STANDARD_GRIDSIZE, UNITS_PER_EM );
 
-        TT_Transform_Outline( &OUTLINE, &scaleMatrix );
+        TT_Transform_Outline( outline, &scaleMatrix );
 }
 
 
@@ -796,7 +804,6 @@ static void CalcScaleAndScaleOutline( TRUETYPE_VARS )
  * PARAMETERS:    TRUETYPE_VARS         Cached variables needed by driver.
  *                *transmatrix          Ptr. to drivers transformation 
  *                                      matrix to fill.
- *                *fontHeader           Ptr to FontHeader structure.
  *                pointsize             Desired point size.
  *                stylesToImplement     Styles that must be added.
  *                width                 Desired glyph width.
@@ -812,13 +819,13 @@ static void CalcScaleAndScaleOutline( TRUETYPE_VARS )
 
 static void InitDriversTransformMatrix( TRUETYPE_VARS,
                                         TransformMatrix*  transMatrix,
-                                        FontHeader*       fontHeader,
                                         WWFixedAsDWord    pointSize,
                                         TextStyle         stylesToImplement,
                                         Byte              width,
                                         Byte              weight )
 {
         WWFixedAsDWord scaleFactor;
+        WWFixedAsDWord baseline;
 
 
 EC(     ECCheckBounds( (void*)transMatrix ) );
@@ -828,21 +835,26 @@ EC(     ECCheckBounds( (void*)trueTypeVars ) );
         /* calculate scale factor for pointsize */
         scaleFactor = GrUDivWWFixed( pointSize, MakeWWFixed( UNITS_PER_EM ) );
 
-        /* initilize drivers tranformation matrix */
+        /* scale baseline independently from the glyph matrix */
+        baseline = GrMulWWFixed( MakeWWFixed( FACE_PROPERTIES.os2->usWinAscent ), scaleFactor );
+
+        /* initialize drivers transformation matrix */
         transMatrix->TM_matrix.xx = scaleFactor;
         transMatrix->TM_matrix.xy = 0L;
         transMatrix->TM_matrix.yx = 0L;
         transMatrix->TM_matrix.yy = scaleFactor;
-        transMatrix->TM_heightX   = 0L;
-        transMatrix->TM_heightY   = ROUND_WWFIXED( SCALE_WORD( fontHeader->FH_ascent + fontHeader->FH_accent, scaleFactor ) ) + BASELINE_CORRECTION;
-        transMatrix->TM_scriptX   = 0L;
-        transMatrix->TM_scriptY   = 0L;
 
-        /* fake bold style       */
+        transMatrix->TM_heightX = 0;
+        transMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD( baseline );
+
+        transMatrix->TM_scriptX = 0;
+        transMatrix->TM_scriptY = 0;
+
+        /* fake bold style */
         if( stylesToImplement & TS_BOLD )
                 transMatrix->TM_matrix.xx = GrMulWWFixed( BOLD_FACTOR, transMatrix->TM_matrix.xx );
 
-        /* fake italic style       */
+        /* fake italic style */
         if( stylesToImplement & TS_ITALIC )
                 transMatrix->TM_matrix.yx = NEGATVE_ITALIC_FACTOR;
 
@@ -853,28 +865,17 @@ EC(     ECCheckBounds( (void*)trueTypeVars ) );
         if( weight != FW_NORMAL )
                 transMatrix->TM_matrix.xx = MUL_100_WWFIXED( transMatrix->TM_matrix.xx, weight );
 
-        /* fake script style      */
+        /* fake script style */
         if( stylesToImplement & ( TS_SUBSCRIPT | TS_SUPERSCRIPT ) )
-        {      
-                WWFixedAsDWord scriptBaseline = GrMulWWFixed( MakeWWFixed( fontHeader->FH_height + fontHeader->FH_baseAdjust ), scaleFactor ); 
-
-
+        {
                 transMatrix->TM_matrix.xx = GrMulWWFixed( transMatrix->TM_matrix.xx, SCRIPT_FACTOR );
                 transMatrix->TM_matrix.yy = GrMulWWFixed( transMatrix->TM_matrix.yy, SCRIPT_FACTOR );
 
                 if( stylesToImplement & TS_SUBSCRIPT )
-                {
-                        //TODO: Is rounding necessary here?
-                        transMatrix->TM_scriptY = GrMulWWFixed( scriptBaseline, SUBSCRIPT_OFFSET ) >> 16;
-                }
+                        transMatrix->TM_scriptY = GrMulWWFixed( baseline, SUBSCRIPT_OFFSET ) >> 16;
                 else
-                {
-                        //TODO: Is rounding necessary here?
-                        transMatrix->TM_scriptY = ( GrMulWWFixed( scriptBaseline, SUPERSCRIPT_OFFSET ) - 
-                                                GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( fontHeader->FH_accent + fontHeader->FH_ascent + fontHeader->FH_baseAdjust ), scaleFactor ) >> 16 );
-                }
+                        transMatrix->TM_scriptY = ( GrMulWWFixed( baseline, SUPERSCRIPT_OFFSET ) - baseline ) >> 16;
         }
-
 }
 
 
@@ -898,16 +899,29 @@ EC(     ECCheckBounds( (void*)trueTypeVars ) );
  *      26/04/24  JK        Initial Revision
  *******************************************************************/
 
-static void CalcDriversTransformMatrix( TransformMatrix* transformMatrix, GStateHandle gstate, WindowHandle win )
+static void CalcDriversTransformMatrix( TransformMatrix* transformMatrix,
+                                        GStateHandle      gstate,
+                                        WindowHandle      win )
 {
         TransMatrix     windowMatrix;
         TransMatrix     graphicMatrix;
-        WWFixedAsDWord  temp_e11, temp_e12, temp_e21, temp_e22;
+        WWFixedAsDWord  temp_e11;
+        WWFixedAsDWord  temp_e12;
+        WWFixedAsDWord  temp_e21;
+        WWFixedAsDWord  temp_e22;
+        WWFixedAsDWord  positionScaleX;
+        WWFixedAsDWord  positionScaleY;
+        sword           heightY;
+        sword           scriptY;
 
 
 EC(     ECCheckBounds( transformMatrix ) );
-EC(     ECCheckGStateHandle( gstate) );
+EC(     ECCheckGStateHandle( gstate ) );
 
+
+        /* save the already point-size-scaled position offsets */
+        heightY = transformMatrix->TM_heightY;
+        scriptY = transformMatrix->TM_scriptY;
 
         if( win )
         {
@@ -928,28 +942,27 @@ EC(             ECCheckWindowHandle( win ) );
 
         GrGetTransform( gstate, &graphicMatrix );
 
-        temp_e11 = GrMulWWFixed( transformMatrix->TM_matrix.xx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e11 ) ) 
-                        + GrMulWWFixed( transformMatrix->TM_matrix.xy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e21 ) );
-        temp_e12 = GrMulWWFixed( transformMatrix->TM_matrix.xx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e12 ) ) 
-                        + GrMulWWFixed( transformMatrix->TM_matrix.xy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e22 ) );
-        temp_e21 = GrMulWWFixed( transformMatrix->TM_matrix.yx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e11 ) ) 
-                        + GrMulWWFixed( transformMatrix->TM_matrix.yy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e21 ) );
-        temp_e22 = GrMulWWFixed( transformMatrix->TM_matrix.yx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e12 ) ) 
-                        + GrMulWWFixed( transformMatrix->TM_matrix.yy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e22 ) );
+        /* transform the glyph matrix */
+        temp_e11 = GrMulWWFixed( transformMatrix->TM_matrix.xx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e11 ) )
+                + GrMulWWFixed( transformMatrix->TM_matrix.xy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e21 ) );
+        temp_e12 = GrMulWWFixed( transformMatrix->TM_matrix.xx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e12 ) )
+                + GrMulWWFixed( transformMatrix->TM_matrix.xy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e22 ) );
+        temp_e21 = GrMulWWFixed( transformMatrix->TM_matrix.yx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e11 ) )
+                + GrMulWWFixed( transformMatrix->TM_matrix.yy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e21 ) );
+        temp_e22 = GrMulWWFixed( transformMatrix->TM_matrix.yx, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e12 ) )
+                + GrMulWWFixed( transformMatrix->TM_matrix.yy, WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e22 ) );
 
-        transformMatrix->TM_matrix.xx = GrMulWWFixed( temp_e11, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e11 ) ) 
-                        + GrMulWWFixed( temp_e12, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e21 ) );
-        transformMatrix->TM_matrix.xy = GrMulWWFixed( temp_e11, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e12 ) ) 
-                        + GrMulWWFixed( temp_e12, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e22 ) );
-        transformMatrix->TM_matrix.yx = GrMulWWFixed( temp_e21, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e11 ) ) 
-                        + GrMulWWFixed( temp_e22, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e21 ) );
-        transformMatrix->TM_matrix.yy = GrMulWWFixed( temp_e21, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e12 ) ) 
-                        + GrMulWWFixed( temp_e22, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e22 ) );
+        transformMatrix->TM_matrix.xx = GrMulWWFixed( temp_e11, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e11 ) );
+        transformMatrix->TM_matrix.yx = -GrMulWWFixed( temp_e12, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e22 ) );
+        transformMatrix->TM_matrix.xy = -GrMulWWFixed( temp_e21, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e11 ) );
+        transformMatrix->TM_matrix.yy = GrMulWWFixed( temp_e22, WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e22 ) );
 
+        /* calc baseline and script offsets */
+        positionScaleX = GrMulWWFixed( WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e21 ), WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e11 ) );
+        positionScaleY = GrMulWWFixed( WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e22 ), WWFIXED_TO_WWFIXEDASDWORD( windowMatrix.TM_e22 ) );
 
-        transformMatrix->TM_heightX = INTEGER_OF_WWFIXEDASDWORD( GrMulWWFixed( 
-                        WORD_TO_WWFIXEDASDWORD( transformMatrix->TM_heightY ), WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e21 ) ) );
-        transformMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD( GrMulWWFixed( 
-                        WORD_TO_WWFIXEDASDWORD( transformMatrix->TM_heightY ), WWFIXED_TO_WWFIXEDASDWORD( graphicMatrix.TM_e22 ) ) );
+        transformMatrix->TM_heightX = INTEGER_OF_WWFIXEDASDWORD( GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( heightY ), positionScaleX ) );
+        transformMatrix->TM_heightY = INTEGER_OF_WWFIXEDASDWORD( GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( heightY ), positionScaleY ) );
+        transformMatrix->TM_scriptX = INTEGER_OF_WWFIXEDASDWORD( GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( scriptY ), positionScaleX ) );
+        transformMatrix->TM_scriptY = INTEGER_OF_WWFIXEDASDWORD( GrMulWWFixed( WORD_TO_WWFIXEDASDWORD( scriptY ), positionScaleY ) );
 }
-

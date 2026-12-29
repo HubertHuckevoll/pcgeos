@@ -227,8 +227,7 @@ else
 		fptr	0				; not supported
 endif							; if _8BIT
 if _24BIT
-;		fptr	Clr24:Clr24MaskInfo		; re-enable this when
-		fptr	Clr24:Clr24Entry		;  24-bit implemented
+		fptr	Clr24:Clr24MaskInfo
 else
 		fptr	0				; not supported
 endif							; if _24BIT
@@ -380,6 +379,9 @@ REVISION HISTORY:
 VidInfo	proc	near
 		uses	ax, ds
 		.enter
+
+EC <		tst	es:[W_bmSegment]	; if zero, hosed	>
+EC <		ERROR_Z	VIDMEM_HUGE_ARRAY_PROBLEM			>
 
 		mov	ds, es:[W_bmSegment]	; get segment of bitmap
 		mov	dx, ds			; this is where we return in
