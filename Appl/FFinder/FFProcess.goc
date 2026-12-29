@@ -271,8 +271,11 @@ void UpdateUIForSearchEnd()
     inputP = searchP + 1;
     text.TR_type = TRT_POINTER;
     text.TR_ref.TRU_pointer.TRP_pointer = inputP;
-    length = @call FFSearchText::MSG_VIS_TEXT_GET_TEXT_RANGE(0, text, MAX_INPUT_LEN + 1L, 0L);
+    /* The search field is disabled. Read its length before the range. */
+    length = @call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE();
     if (!length || length > MAX_INPUT_LEN) goto done;
+    length = @call FFSearchText::MSG_VIS_TEXT_GET_TEXT_RANGE(0, text, length, 0L);
+    if (!length) goto done;
 
     *searchP = '*';
     if (*inputP == '*') searchP = inputP;
