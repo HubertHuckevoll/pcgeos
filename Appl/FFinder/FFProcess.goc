@@ -56,9 +56,16 @@ typedef struct
 {
     word RE_pathToken;   /* StandardPath token */
     word RE_pathSize;    /* size of relative path, i.e. the tail path */
-    word RE_nameSize;    /* size of file name */
+    word RE_displayOffset;  /* Offset from the start of this entry. */
+    ChunkHandle RE_icon;    /* Shared icon in the result block, or zero. */
     FileAttrs RE_fileType;
 } ResultEntry;
+
+typedef struct {
+    GeodeToken RI_token;
+    ChunkHandle RI_icon;
+    word RI_remaining;   /* Bytes left after this icon and index entry. */
+} ResultIcon;
 
 typedef struct {
     GeodeToken  *CFTS_token;
@@ -81,6 +88,7 @@ volatile SearchMode searchMode = SEARCH_END;  /* current mode of search engine. 
 volatile Boolean stopSearchFlag = FALSE;
 Boolean FFinderUserIntro = FALSE;
 dword g_lastStatusTick = 0;
+static word pendingResults = 0;
 
 void RecursiveSearch(const char *searchText, DiskHandle token, const char *path,
                      ContentSearchContext *contentCtxP);
@@ -217,7 +225,7 @@ void UpdateUIForSearchStart()
     g_lastStatusTick = TimerGetCount();
     SetListMode(SEARCH_IN_PROGRESS);
     LockStrings();
-    @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@SearchStr), VUM_NOW);
+    @call FFStatus::MSG_VIS_TEXT_REPLACE_ALL_PTR(LMemDeref(@SearchStr), 0);
     UnlockStrings();
     @call FFWhatGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFWhereGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
@@ -247,7 +255,7 @@ static void _pascal UpdateResultCount(void)
 
     LockStrings();
     if (!searchResultCnt) {
-        @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@ZeroFoundStr), VUM_NOW);
+        @call FFStatus::MSG_VIS_TEXT_REPLACE_ALL_PTR(LMemDeref(@ZeroFoundStr), 0);
     } else {
         statusH = MemAlloc((strlen(LMemDeref(@NFoundStr)) + 6) * sizeof(TCHAR),
                            HF_FIXED, HAF_ZERO_INIT);
@@ -255,17 +263,29 @@ static void _pascal UpdateResultCount(void)
             statusP = MemDeref(statusH);
             itoa(searchResultCnt, statusP);
             strcat(statusP, LMemDeref(@NFoundStr));
-            @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(statusP, VUM_NOW);
+            @call FFStatus::MSG_VIS_TEXT_REPLACE_ALL_PTR(statusP, 0);
             MemFree(statusH);
         } else {
-            @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@FindStr), VUM_NOW);
+            @call FFStatus::MSG_VIS_TEXT_REPLACE_ALL_PTR(LMemDeref(@FindStr), 0);
         }
     }
     UnlockStrings();
 }
 
+/* Only the search process adds rows. Publish each group in one list update. */
+static void _pascal ShowPendingResults(void)
+{
+    if (!pendingResults) return;
+
+    @call FFSearchResult::MSG_GEN_DYNAMIC_LIST_ADD_ITEMS(
+        searchResultCnt - pendingResults, pendingResults);
+    pendingResults = 0;
+}
+
 void UpdateUIForSearchEnd()
 {
+    /* Include the last group even if the user stopped the search. */
+    ShowPendingResults();
     UpdateResultCount();
     @call FFStopTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     stopSearchFlag = FALSE;
@@ -670,6 +690,16 @@ static void _pascal UpdateSearchStatus(const char *pathP, const char *itemP,
     }
     g_lastStatusTick = now;
 
+    /* The process cannot dispatch its queued quit request during a scan. */
+    if (@call FFinderApp::MSG_GEN_APPLICATION_GET_STATE() &
+        (AS_QUITTING | AS_DETACHING)) {
+        stopSearchFlag = TRUE;
+        return;
+    }
+
+    ShowPendingResults();
+    if (stopSearchFlag) return;
+
     LockStrings();
     prefixP = LMemDeref(@SearchStr);
     prefixLen = strlen(prefixP);
@@ -708,10 +738,7 @@ static void _pascal UpdateSearchStatus(const char *pathP, const char *itemP,
     }
     UnlockStrings();
 
-    @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(statusBuf, VUM_NOW);
-
-    /* Let other threads run after a progress update during a long scan. */
-    if (bytesScanned) TimerSleep(1);
+    @call FFStatus::MSG_VIS_TEXT_REPLACE_ALL_PTR(statusBuf, 0);
 }
 
 /***********************************************************************
@@ -755,6 +782,8 @@ void RecursiveSearch(const char *searchText, DiskHandle pathToken,
 
     UpdateSearchStatus("", relativePath[0] ? relativePath : "\\", 0UL);
 
+    if (stopSearchFlag) goto done;
+
     memset(&params, 0, sizeof(params));
     params.FEP_searchFlags = FFinderUserIntro ? FILE_ENUM_ALL_FILE_TYPES
                                              : FILE_ENUM_ALL_FILE_DIR_TYPES;
@@ -779,6 +808,7 @@ void RecursiveSearch(const char *searchText, DiskHandle pathToken,
             }
 
             UpdateSearchStatus(relativePath, entryP->FENAA_name, 0UL);
+            if (stopSearchFlag) break;
 
             /* Skip reading the file when its name already matches. */
             matched = IsStringMatched(entryP->FENAA_name, searchText);
@@ -792,8 +822,8 @@ void RecursiveSearch(const char *searchText, DiskHandle pathToken,
                 @call FFSearchResult::MSG_FFRL_ADD_MONIKER(searchResultCnt,
                     entryP->FENAA_attr, entryP->FENAA_name, pathToken,
                     relativePath) == NO_ERROR_RETURNED) {
-                @call FFSearchResult::MSG_GEN_DYNAMIC_LIST_ADD_ITEMS(searchResultCnt, 1);
                 searchResultCnt++;
+                pendingResults++;
             }
 
             if (!(entryP->FENAA_attr & FA_SUBDIR) ||
@@ -949,6 +979,8 @@ static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP
         return FALSE;
     }
 
+    if (stopSearchFlag) goto done;
+
     /* Ignore data appended after the scan starts. */
     remaining = FileSize(fileH);
 
@@ -1027,216 +1059,109 @@ done:
 /***********************************************************************
  *		MSG_FFRL_QUERY_MONIKER for FFResultListClass
  ***********************************************************************
- * SYNOPSIS:	    Return the requested moniker for item in FFResultList
- * PARAMETERS:	    void (optr list, word item);
- * SIDE EFFECTS:
- *
- * STRATEGY:
- *
- * REVISION HISTORY:
- *	Name	Date		Description
- *	----	----		-----------
- *	edwin	10/27/98   	Initial Revision
- *   jfh		01/18/00  add global to show path from Document only
- *                          when recent docs selected
+ * SYNOPSIS:    Draw a saved result without opening files or the token database.
+ * PARAMETERS:  list - result list, item - row number
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_QUERY_MONIKER
 {
-	char			fullPath[MAX_FILE_DIR_LEN];
-	char			resolved[MAX_FILE_DIR_LEN];
-	char			safe;
-    FileLongName name;
-	char*			endOfPath;
-	char*			finalPath;
-	char*			docPath;
-	ResultEntry		*entry;
-	word			itemSize, zero, len;
-	FileAttrs 		attr, fileType;
-	DiskHandle 		diskh;
+    MemHandle listH = HandleOf(@ListMoniker);
+    ChunkHandle arrayH = @self->FFRL_monikerChunk;
+    ResultEntry *entryP;
+    optr icon, moniker;
+    char label[MAX_FILE_DIR_LEN];
 
-	optr					moniker;
-	optr					iconMoniker = NULL;
-	MemHandle				monikBlock = NullHandle;
-	ChunkHandle				monikChunk = NullChunk;
-	word					monikSize = 0;
-	Boolean                 haveToken = FALSE;
-	DisplayScheme			ds;
-	GeodeToken				tok;
-	TCHAR*					ext = 0;
-	word					width = 0;
-	word					height = 0;
-    VisMonikerWithGString*	vmp = (void*) 0;
-
-	ObjLockObjBlock(HandleOf(@ListMoniker));
-
-    if (@self->FFRL_monikerChunk &&
-        item < ChunkArrayGetCountHandles(HandleOf(@ListMoniker),
-                                         @self->FFRL_monikerChunk)) {
-		/*
-		* Get the search result.  Remember, the first byte is the
-		* standard path token.  The following bytes are the tail path.
-		*/
-		entry = (ResultEntry *)ChunkArrayElementToPtr(
-			ConstructOptr(HandleOf(@ListMoniker), @self->FFRL_monikerChunk), item, &itemSize
-		);
-		/*
-		*  Construct the full path.
-		*/
-		zero = sizeof(ResultEntry) + entry->RE_pathSize;
-		safe = ((char*)entry)[zero];
-        strcpy(name, (char *)entry + zero);
-		((char*)entry)[zero] = '\0';
-        if (!BuildResultPath(fullPath, entry->RE_pathToken,
-                             (char *)entry + sizeof(ResultEntry),
-                             name)) {
-            ((char *)entry)[zero] = safe;
-            MemUnlock(HandleOf(@ListMoniker));
-            @call self::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, name);
-            return;
-        }
-        ((char *)entry)[zero] = safe;
-
-        fileType = entry->RE_fileType;
-        diskh = entry->RE_pathToken;
-        MemUnlock(HandleOf(@ListMoniker));
-
-        if (diskh == SP_TOP || diskh == SP_NOT_STANDARD_PATH)
-		{
-			endOfPath = resolved;
-			diskh = FileResolveStandardPath(
-				&endOfPath,
-				MAX_FILE_DIR_LEN,
-				fullPath,
-				FRSPF_ADD_DRIVE_NAME,
-				&attr);
-
-			if (diskh)
-				finalPath = endOfPath = resolved;
-			else
-				finalPath = endOfPath = fullPath;
-
-			FileParseStandardPath(0, (const char**) &endOfPath);
-		}
-		else
-		{
-			finalPath = fullPath;
-		}
-
-        /* Get the token before shortening the path for display. */
-        if (!(fileType & FA_SUBDIR)) {
-            haveToken = !FileGetPathExtAttributes(finalPath, FEA_TOKEN, &tok,
-                                                   sizeof(tok)) && tok.GT_chars[0];
-            if (!haveToken) {
-                ext = strrchr(name, '.');
-                haveToken = ext && ext[1] && CheckDOSFileType(ext + 1, &tok);
-            }
-        }
-
-		/*
-		*  Now we only show the path below the current path in file
-		*  selector(if search), or Document, Desktop, or A:(if Recent)
-		*/
-		endOfPath = strstr(finalPath, @self->FFRL_fullPath);
-		if (g_whichListDisplay == WLD_SEARCH)
-		{
-			if (endOfPath)
-			{
-				len = strlen(@self->FFRL_fullPath);
-			}
-			else if ((len = strlen(finalPath)) > 60)
-			{
-				/*
-				*  If the length is more than 45 characters, we may consider
-				*  truncate the beginning and add "...".
-				*/
-				len = len - 60;
-                memcpy(finalPath + len, "...", 3);
-			}
-			else
-			{
-				len = 0;
-			}
-		} /* end of WLD_SEARCH */
-		else
-		{  /* we're showing recently opened docs */
-			if (docPath = strstr(finalPath, "DOCUMENT"))
-				len = strlen(finalPath) - strlen(docPath) + 8;
-
-			else if (docPath = strstr(finalPath, "DESKTOP"))
-				len = strlen(finalPath) - strlen(docPath) + 7;
-
-			else if (docPath = strstr(finalPath, "A:\\"))
-				len = strlen(finalPath) - strlen(docPath) + 3;
-
-			else if ((len = strlen(finalPath)) > 60)
-			{
-				len = len - 60;
-                memcpy(finalPath + len, "...", 3);
-			}
-			else
-			{
-				len = 0;
-			}
-		} /* end of WLD_RECENT */
-
-		if (fileType & FA_SUBDIR)
-		{
-			iconMoniker = @FolderMoniker;
-		}
-		else
-		{
-            iconMoniker = @FileMoniker;
-            if (haveToken) monikBlock = MemAllocLMem(LMEM_TYPE_GENERAL, 0);
-			if (monikBlock)
-			{
-				MemLock(monikBlock);
-
-				@call GeodeGetAppObject(0)::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
-				TokenLoadMonikerChunk(
-						TOKEN_CHARS(tok.GT_chars[0],tok.GT_chars[1],tok.GT_chars[2],tok.GT_chars[3]),
-						tok.GT_manufID,
-						ds.DS_displayType,	/* type of display for token */
-						((VMSF_GSTRING) | (VMS_TOOL << VMSF_STYLE_OFFSET)),	/* flags for finding token */
-						monikBlock,
-						&monikSize,	/* returned new chunk size */
-						&monikChunk);	/* returned new chunk handle */
-
-				if (monikChunk)
-				{
-					vmp = (VisMonikerWithGString*) LMemDeref(ConstructOptr(monikBlock, monikChunk));
-					if (vmp->VMWGS_common.VM_type & VMT_GSTRING)
-					{
-						width = vmp->VMWGS_common.VM_width;
-						height = vmp->VMWGS_height;
-                    	if ((height <= TOOL_ICON_HEIGHT) && (width <= TOOL_ICON_WIDTH))
-						{
-							iconMoniker = ConstructOptr(monikBlock, monikChunk);
-						}
-					}
-				}
-
-				MemUnlock(monikBlock);
-			}
-		}
-
-        /* The icon must be in an LMem block. */
-		if (finalPath[len] == '\\') len++;
-		moniker = UserCreateIconTextMoniker(
-			(optr)(finalPath + len),
-			iconMoniker,
-			OptrToHandle(oself),
-			7,
-			CITMF_TEXT_IS_FPTR | CITMF_CREATE_CHUNK
-		);
-
-		@call self::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_MONIKER_OPTR(item, moniker);
-
-		if (monikBlock) MemFree(monikBlock);
-		LMemFree(moniker);
-    } else {
-        MemUnlock(HandleOf(@ListMoniker));
+    if (!arrayH) return;
+    ObjLockObjBlock(listH);
+    if (item >= ChunkArrayGetCountHandles(listH, arrayH)) {
+        MemUnlock(listH);
+        return;
     }
-} /* End of MSG_DM_GET_MEANING_MONIKER.	*/
+
+    entryP = ChunkArrayElementToPtr(ConstructOptr(listH, arrayH), item, (void*)0);
+    strcpy(label, (char *)entryP + entryP->RE_displayOffset);
+    if (entryP->RE_icon) {
+        icon = ConstructOptr(listH, entryP->RE_icon);
+    } else if (entryP->RE_fileType & FA_SUBDIR) {
+        icon = @FolderMoniker;
+    } else {
+        icon = @FileMoniker;
+    }
+    MemUnlock(listH);
+
+    moniker = UserCreateIconTextMoniker((optr)label, icon, OptrToHandle(oself),
+                        7, CITMF_TEXT_IS_FPTR | CITMF_CREATE_CHUNK);
+    @call self::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_MONIKER_OPTR(item, moniker);
+    LMemFree(moniker);
+}
+
+/*
+ * ListMoniker holds the token index for both tabs. The icon chunks have
+ * the same lifetime as this block. Only the UI thread changes the index.
+ */
+static ChunkHandle _pascal GetResultIcon(const char *pathP, const char *nameP)
+{
+    GeodeToken token;
+    DisplayScheme scheme;
+    const char *extP;
+    MemHandle listH = HandleOf(@ListMoniker);
+    ChunkHandle iconH = NullChunk;
+    ResultIcon *iconsP;
+    VisMonikerWithGString *iconP;
+    word i, count, size = 0, available = 8192;
+
+    if (FileGetPathExtAttributes(pathP, FEA_TOKEN, &token, sizeof(token)) ||
+        !token.GT_chars[0]) {
+        extP = strrchr(nameP, '.');
+        if (!extP || !extP[1] || !CheckDOSFileType((char *)extP + 1, &token)) {
+            return NullChunk;
+        }
+    }
+
+    ObjLockObjBlock(listH);
+    count = LMemGetChunkSize(@ListMoniker) / sizeof(ResultIcon);
+    iconsP = LMemDeref(@ListMoniker);
+    for (i = 0; i < count; i++) {
+        if (!memcmp(&iconsP[i].RI_token, &token, sizeof(token))) {
+            iconH = iconsP[i].RI_icon;
+            goto done;
+        }
+    }
+    if (count) available = iconsP[count - 1].RI_remaining;
+
+    /* ATTENTION: Limit shared icons and their index to 8 KB. Use the
+     * default file icon beyond this limit. Larger caches need a separate block. */
+    if (available < sizeof(ResultIcon)) goto done;
+    @call FFinderApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&scheme);
+    if (TokenLoadMonikerChunk(TOKEN_CHARS(token.GT_chars[0], token.GT_chars[1],
+                                         token.GT_chars[2], token.GT_chars[3]),
+            token.GT_manufID, scheme.DS_displayType,
+            VMSF_GSTRING | (VMS_TOOL << VMSF_STYLE_OFFSET), listH, &size, &iconH)) {
+        iconP = LMemDerefHandles(listH, iconH);
+        if (size <= sizeof(VisMonikerWithGString) ||
+            size > available - sizeof(ResultIcon) ||
+            !(iconP->VMWGS_common.VM_type & VMT_GSTRING) ||
+            iconP->VMWGS_common.VM_width > TOOL_ICON_WIDTH ||
+            iconP->VMWGS_height > TOOL_ICON_HEIGHT) {
+            LMemFreeHandles(listH, iconH);
+            iconH = NullChunk;
+        }
+    }
+
+    /* An allocation can move all chunks in the block. */
+    if (LMemReAlloc(@ListMoniker, (count + 1) * sizeof(ResultIcon))) {
+        if (iconH) LMemFreeHandles(listH, iconH);
+        iconH = NullChunk;
+        goto done;
+    }
+    iconsP = LMemDeref(@ListMoniker);
+    iconsP[count].RI_token = token;
+    iconsP[count].RI_icon = iconH;
+    iconsP[count].RI_remaining = available - sizeof(ResultIcon) - (iconH ? size : 0);
+
+done:
+    MemUnlock(listH);
+    return iconH;
+}
 
 
 /***********************************************************************
@@ -1258,7 +1183,9 @@ done:
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_ADD_MONIKER
 {
-    char *fullPathP, *endP, resolved[MAX_FILE_DIR_LEN];
+    char *fullPathP, *endP, *displayP, *prefixP, resolved[MAX_FILE_DIR_LEN];
+    ChunkHandle iconH = NullChunk;
+    word displayOffset, displaySize;
     ResultEntry *entryP;
     MemHandle pathH, listH;
     word pathLength, nameLength, entrySize, error = ERROR_INSUFFICIENT_MEMORY;
@@ -1288,14 +1215,19 @@ done:
         FileGetAttributes(fullPathP);
         error = ThreadGetError();
         if (error) goto done;
+    }
 
+    displayP = fullPathP;
+    if (g_whichListDisplay == WLD_RECENT || token == SP_TOP ||
+        token == SP_NOT_STANDARD_PATH) {
         endP = resolved;
         if (FileResolveStandardPath(&endP, MAX_FILE_DIR_LEN, fullPathP,
                                     FRSPF_ADD_DRIVE_NAME, &attr)) {
-            endP = resolved;
-        } else {
-            endP = fullPathP;
+            displayP = resolved;
         }
+    }
+    if (g_whichListDisplay == WLD_RECENT) {
+        endP = displayP;
         standardPath = FileParseStandardPath(0, (const char **)&endP);
         if (standardPath != SP_DOCUMENT &&
             !(standardPath == SP_TOP && strstr(endP, "DESKTOP")) &&
@@ -1305,7 +1237,41 @@ done:
         }
     }
 
-    entrySize = sizeof(ResultEntry) + pathLength + nameLength + 1;
+    if (!(type & FA_SUBDIR)) {
+        iconH = GetResultIcon(displayP, text);
+        pself = ObjDerefGen(oself);
+    }
+
+    /* Strip the search root or the recent document folder once. */
+    prefixP = (void*)0;
+    if (g_whichListDisplay == WLD_SEARCH) {
+        if (!strncmp(displayP, @self->FFRL_fullPath, strlen(@self->FFRL_fullPath))) {
+            prefixP = displayP + strlen(@self->FFRL_fullPath);
+        }
+    } else if ((prefixP = strstr(displayP, "DOCUMENT")) != (void*)0) {
+        prefixP += 8;
+    } else if ((prefixP = strstr(displayP, "DESKTOP")) != (void*)0) {
+        prefixP += 7;
+    } else if ((prefixP = strstr(displayP, "A:\\")) != (void*)0) {
+        prefixP += 3;
+    }
+    if (prefixP) {
+        displayP = prefixP;
+    } else if (strlen(displayP) > 60) {
+        displayP += strlen(displayP) - 60;
+        memcpy(displayP, "...", 3);
+    }
+    if (*displayP == '\\') displayP++;
+
+    /* Reuse the file name when the row needs no directory prefix. */
+    displayOffset = sizeof(ResultEntry) + pathLength;
+    entrySize = displayOffset + nameLength + 1;
+    displaySize = 0;
+    if (strcmp(displayP, text)) {
+        displayOffset = entrySize;
+        displaySize = strlen(displayP) + 1;
+        entrySize += displaySize;
+    }
     listH = HandleOf(@ListMoniker);
     headerP = ObjLockObjBlock(listH);
     flags = headerP->LMBH_flags;
@@ -1327,7 +1293,9 @@ done:
                 ConstructOptr(listH, @self->FFRL_monikerChunk), pos, (void*)0);
             entryP->RE_pathToken = token;
             entryP->RE_pathSize = pathLength;
-            entryP->RE_nameSize = nameLength;
+            entryP->RE_displayOffset = displayOffset;
+            entryP->RE_icon = iconH;
+            if (displaySize) memcpy((char *)entryP + displayOffset, displayP, displaySize);
             entryP->RE_fileType = type;
             memcpy((char *)entryP + sizeof(ResultEntry), path, pathLength);
             strcpy((char *)entryP + sizeof(ResultEntry) + pathLength, text);
@@ -1738,7 +1706,10 @@ OpenDocumentFile(ResultEntry *entry, Boolean app, GeodeToken token)
 
 @method FFResultListClass, MSG_FFRL_STOP_SEARCH
 {
-    if (searchMode == SEARCH_IN_PROGRESS) stopSearchFlag = TRUE;
+    if (searchMode != SEARCH_IN_PROGRESS) return;
+
+    stopSearchFlag = TRUE;
+    @call FFStopTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
 }
 
 
@@ -1925,7 +1896,20 @@ void InitializeFFSearchResultList(void)
  ***********************************************************************/
 @method FFResultListClass, MSG_FFRL_CLEAN_SAVED_LIST
 {
-    ObjLockObjBlock(HandleOf(@ListMoniker));
+    MemHandle listH = HandleOf(@ListMoniker);
+    ResultIcon *iconsP;
+    word count;
+
+    ObjLockObjBlock(listH);
+
+    /* A new search discards both lists. No row still uses these icons. */
+    count = LMemGetChunkSize(@ListMoniker) / sizeof(ResultIcon);
+    while (count) {
+        iconsP = LMemDeref(@ListMoniker);
+        count--;
+        if (iconsP[count].RI_icon) LMemFreeHandles(listH, iconsP[count].RI_icon);
+    }
+    LMemReAlloc(@ListMoniker, 1);
 
     if (@self->FFRL_storedMonikerChunk) {
 	LMemFree(ConstructOptr(HandleOf(@ListMoniker),
