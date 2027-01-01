@@ -67,7 +67,8 @@ typedef struct {
 
 typedef struct {
     byte CSC_foldMap[256];
-    byte CSC_needle[MAX_INPUT_LEN + 1];
+    byte CSC_skip[256];
+    byte CSC_needle[MAX_INPUT_LEN];
     word CSC_needleLen;
     char CSC_userNotes[GFH_USER_NOTES_BUFFER_SIZE];
     char CSC_notice[GFH_NOTICE_SIZE];
@@ -94,8 +95,7 @@ static void _pascal InitContentSearch(ContentSearchContext *ctxP,
                                       const char *queryP, word queryLen);
 static word _pascal BoundedStrLen(const char *strP, word maxLen);
 static Boolean _pascal FindFoldedBytes(const byte *dataP, word dataLen,
-                                       const byte *needleP, word needleLen,
-                                       const byte *foldMapP);
+                                       const ContentSearchContext *ctxP);
 static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP,
                                         ContentSearchContext *ctxP);
 static void _pascal SetListMode(SearchMode mode);
@@ -709,6 +709,9 @@ static void _pascal UpdateSearchStatus(const char *pathP, const char *itemP,
     UnlockStrings();
 
     @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(statusBuf, VUM_NOW);
+
+    /* Let other threads run after a progress update during a long scan. */
+    if (bytesScanned) TimerSleep(1);
 }
 
 /***********************************************************************
@@ -853,7 +856,14 @@ static void _pascal InitContentSearch(ContentSearchContext *ctxP,
     for (i = 0; i < queryLen; i++) {
         ctxP->CSC_needle[i] = ctxP->CSC_foldMap[(byte)queryP[i]];
     }
-    ctxP->CSC_needle[queryLen] = 0;
+
+    /* Only the last 255 positions can reduce the default shift. */
+    i = queryLen > 255 ? 255 : queryLen;
+    memset(ctxP->CSC_skip, i, sizeof(ctxP->CSC_skip));
+    while (i > 1) {
+        ctxP->CSC_skip[ctxP->CSC_needle[queryLen - i]] = (byte)(i - 1);
+        i--;
+    }
 }
 
 static word _pascal BoundedStrLen(const char *strP, word maxLen)
@@ -867,34 +877,30 @@ static word _pascal BoundedStrLen(const char *strP, word maxLen)
 }
 
 /*
- * Search a raw byte buffer for a folded needle. This handles zero bytes inside
- * binary files and native PC/GEOS files.
+ * Boyer-Moore-Horspool compares bytes from right to left. The last
+ * byte in the window sets the shift, even if an earlier byte differs.
  */
 static Boolean _pascal FindFoldedBytes(const byte *dataP, word dataLen,
-                                       const byte *needleP, word needleLen,
-                                       const byte *foldMapP)
+                                       const ContentSearchContext *ctxP)
 {
-    word i, j, limit;
-    byte firstByte;
+    word end, j, last;
+    byte tail;
 
-    if (!needleLen || dataLen < needleLen) {
+    if (!ctxP->CSC_needleLen || dataLen < ctxP->CSC_needleLen) {
         return FALSE;
     }
 
-    firstByte = needleP[0];
-    limit = dataLen - needleLen;
-    for (i = 0; i <= limit; i++) {
-        if (foldMapP[dataP[i]] != firstByte) {
-            continue;
-        }
-        for (j = 1; j < needleLen; j++) {
-            if (foldMapP[dataP[i + j]] != needleP[j]) {
+    last = ctxP->CSC_needleLen - 1;
+    for (end = last; end < dataLen; end += ctxP->CSC_skip[tail]) {
+        tail = ctxP->CSC_foldMap[dataP[end]];
+        if (tail != ctxP->CSC_needle[last]) continue;
+
+        for (j = 1; j <= last; j++) {
+            if (ctxP->CSC_foldMap[dataP[end - j]] != ctxP->CSC_needle[last - j]) {
                 break;
             }
         }
-        if (j == needleLen) {
-            return TRUE;
-        }
+        if (j > last) return TRUE;
     }
     return FALSE;
 }
@@ -929,7 +935,8 @@ static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP
 {
     FileHandle fileH;
     FileExtAttrDesc attrs[2];
-    word notesLen, noticeLen, bytesRead, totalLen, carry;
+    word notesLen, noticeLen, bytesRead, totalLen, carry, request;
+    dword remaining;
     dword bytesScanned = 0UL;
     Boolean found = FALSE;
 
@@ -941,6 +948,9 @@ static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP
     if (!fileH) {
         return FALSE;
     }
+
+    /* Ignore data appended after the scan starts. */
+    remaining = FileSize(fileH);
 
     /* Check GEOS user notes and copyright notice before scanning the body. */
     memset(ctxP->CSC_userNotes, 0, sizeof(ctxP->CSC_userNotes));
@@ -957,38 +967,34 @@ static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP
     if (!FileGetHandleExtAttributes(fileH, FEA_MULTIPLE, attrs, 2)) {
         notesLen = BoundedStrLen(ctxP->CSC_userNotes,
                                  sizeof(ctxP->CSC_userNotes));
-        if (FindFoldedBytes((const byte *)ctxP->CSC_userNotes, notesLen,
-                            ctxP->CSC_needle, ctxP->CSC_needleLen,
-                            ctxP->CSC_foldMap)) {
+        if (FindFoldedBytes((const byte *)ctxP->CSC_userNotes, notesLen, ctxP)) {
             found = TRUE;
             goto done;
         }
 
         noticeLen = BoundedStrLen(ctxP->CSC_notice, sizeof(ctxP->CSC_notice));
-        if (FindFoldedBytes((const byte *)ctxP->CSC_notice, noticeLen,
-                            ctxP->CSC_needle, ctxP->CSC_needleLen,
-                            ctxP->CSC_foldMap)) {
+        if (FindFoldedBytes((const byte *)ctxP->CSC_notice, noticeLen, ctxP)) {
             found = TRUE;
             goto done;
         }
     }
 
     carry = 0;
-    while (!stopSearchFlag) {
-        bytesRead = FileRead(fileH, ctxP->CSC_buf + carry, SCAN_READ_SIZE, FALSE);
+    while (remaining && !stopSearchFlag) {
+        request = remaining < SCAN_READ_SIZE ? (word)remaining : SCAN_READ_SIZE;
+        bytesRead = FileRead(fileH, ctxP->CSC_buf + carry, request, FALSE);
         if (stopSearchFlag || bytesRead == (word)-1 || bytesRead == 0) {
             break;
         }
 
         totalLen = carry + bytesRead;
-        if (FindFoldedBytes(ctxP->CSC_buf, totalLen,
-                            ctxP->CSC_needle, ctxP->CSC_needleLen,
-                            ctxP->CSC_foldMap)) {
+        if (FindFoldedBytes(ctxP->CSC_buf, totalLen, ctxP)) {
             found = TRUE;
             break;
         }
 
-        if (bytesRead < SCAN_READ_SIZE) {
+        remaining -= bytesRead;
+        if (!remaining || bytesRead < request) {
             break;
         }
 
