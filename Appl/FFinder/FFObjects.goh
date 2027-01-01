@@ -1,6 +1,8 @@
 @extern object FileSelector;
+@extern object FFWhatGroup;
 @extern object FFSearchText;
 @extern object FFSearchOptionsGroup;
+@extern object FFWhereGroup;
 @extern object FFSearchResult;
 @extern object FFCurrentPath;
 @extern object FFSearchTrigger;
@@ -19,6 +21,4 @@
 @extern object FFShowSearchResult;
 @extern object FFGroup;
 @extern object RecentsGroup;
-
 @extern object FFLocationItemGroup;
-@extern object FFWhereGroup;

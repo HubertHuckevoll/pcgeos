@@ -219,8 +219,7 @@ void UpdateUIForSearchStart()
     LockStrings();
     @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@SearchStr), VUM_NOW);
     UnlockStrings();
-    @call FFSearchText::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
-    @call FFSearchOptionsGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    @call FFWhatGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFWhereGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFSearchTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFStopTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
@@ -270,9 +269,8 @@ void UpdateUIForSearchEnd()
     UpdateResultCount();
     @call FFStopTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     stopSearchFlag = FALSE;
+    @call FFWhatGroup::MSG_GEN_SET_ENABLED(VUM_NOW);
     @call FFWhereGroup::MSG_GEN_SET_ENABLED(VUM_NOW);
-    @call FFSearchText::MSG_GEN_SET_ENABLED(VUM_NOW);
-    @call FFSearchOptionsGroup::MSG_GEN_SET_ENABLED(VUM_NOW);
     if (@call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE()) {
         @call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
     } else {
