@@ -1,5 +1,6 @@
 @extern object FileSelector;
 @extern object FFSearchText;
+@extern object FFSearchOptionsGroup;
 @extern object FFSearchResult;
 @extern object FFCurrentPath;
 @extern object FFSearchTrigger;

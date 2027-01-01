@@ -26,6 +26,11 @@ typedef ByteEnum FilterTypes;
 #define NUM_OF_VISIBLE_RESULT_ITEMS 6
 
 /*
+ * Flags for FFSearchOptionsGroup.
+ */
+#define FFSO_CONTENTS 0x0001
+
+/*
  *  Define the current activity of the shared result list.
  */
 typedef ByteEnum SearchMode;

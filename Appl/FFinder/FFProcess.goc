@@ -35,6 +35,11 @@
 #include <Ansi/stdio.h>
 
 #define SEARCH_FOLDER_BUFFER_SIZE (PATH_BUFFER_SIZE + FILE_LONGNAME_BUFFER_SIZE)
+#define SCAN_READ_SIZE 4096
+#define SCAN_BUF_SIZE (SCAN_READ_SIZE + MAX_INPUT_LEN - 1)
+#define STATUS_UPDATE_TICKS 15
+#define STATUS_NAME_MAX 40
+#define STATUS_BUF_SIZE (24 + 1 + STATUS_NAME_MAX + sizeof(" (4194303 XXXX)"))
 @start ICONMONIKERRESOURCE, data;
 @include "Art/mkrFile.goh"
 @include "Art/mkrFolder.goh"
@@ -60,18 +65,39 @@ typedef struct {
     TCHAR       *CFTS_ext;
 } CFTStruct;
 
+typedef struct {
+    byte CSC_foldMap[256];
+    byte CSC_needle[MAX_INPUT_LEN + 1];
+    word CSC_needleLen;
+    char CSC_userNotes[GFH_USER_NOTES_BUFFER_SIZE];
+    char CSC_notice[GFH_NOTICE_SIZE];
+    byte CSC_buf[SCAN_BUF_SIZE];
+} ContentSearchContext;
+
 
 word searchResultCnt = 0; /* number of items in the search result list. */
 volatile SearchMode searchMode = SEARCH_END;  /* current mode of search engine.  */
 volatile Boolean stopSearchFlag = FALSE;
 Boolean FFinderUserIntro = FALSE;
+dword g_lastStatusTick = 0;
 
-void RecursiveSearch(const char *searchText, DiskHandle token, const char *path);
+void RecursiveSearch(const char *searchText, DiskHandle token, const char *path,
+                     ContentSearchContext *contentCtxP);
 void UpdateUIForSearchStart(void);
 void UpdateUIForSearchEnd(void);
 void InitializeFFSearchResultList(void);
 Boolean _pascal IsStringMatched(const char *fileName, const char *searchText);
 Boolean CheckDOSFileType(TCHAR *ext, GeodeToken *token);
+static void _pascal UpdateSearchStatus(const char *pathP, const char *itemP,
+                                       dword bytesScanned);
+static void _pascal InitContentSearch(ContentSearchContext *ctxP,
+                                      const char *queryP, word queryLen);
+static word _pascal BoundedStrLen(const char *strP, word maxLen);
+static Boolean _pascal FindFoldedBytes(const byte *dataP, word dataLen,
+                                       const byte *needleP, word needleLen,
+                                       const byte *foldMapP);
+static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP,
+                                        ContentSearchContext *ctxP);
 static void _pascal SetListMode(SearchMode mode);
 static void _pascal UpdateResultCount(void);
 static DiskHandle _pascal GetSearchFolder(char *pathP);
@@ -80,6 +106,7 @@ static Boolean _pascal BuildResultPath(char *bufferP, DiskHandle diskH,
 
 @extern chunk FindStr;
 @extern chunk SearchStr;
+@extern chunk FFSizeUnit;
 @extern chunk NFoundStr;
 @extern chunk ZeroFoundStr;
 @extern chunk FFOpenErr;
@@ -187,11 +214,13 @@ UnlockStrings(void)
 void UpdateUIForSearchStart()
 {
     stopSearchFlag = FALSE;
+    g_lastStatusTick = TimerGetCount();
     SetListMode(SEARCH_IN_PROGRESS);
     LockStrings();
     @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(LMemDeref(@SearchStr), VUM_NOW);
     UnlockStrings();
     @call FFSearchText::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
+    @call FFSearchOptionsGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFWhereGroup::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFSearchTrigger::MSG_GEN_SET_NOT_ENABLED(VUM_NOW);
     @call FFStopTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
@@ -243,6 +272,7 @@ void UpdateUIForSearchEnd()
     stopSearchFlag = FALSE;
     @call FFWhereGroup::MSG_GEN_SET_ENABLED(VUM_NOW);
     @call FFSearchText::MSG_GEN_SET_ENABLED(VUM_NOW);
+    @call FFSearchOptionsGroup::MSG_GEN_SET_ENABLED(VUM_NOW);
     if (@call FFSearchText::MSG_VIS_TEXT_GET_TEXT_SIZE()) {
         @call FFSearchTrigger::MSG_GEN_SET_ENABLED(VUM_NOW);
     } else {
@@ -272,10 +302,12 @@ void UpdateUIForSearchEnd()
  ***********************************************************************/
 @method FFinderProcessClass, MSG_FFP_FIND_FILES
 {
-    MemHandle searchH = NullHandle, pathH = NullHandle;
+    MemHandle searchH = NullHandle, pathH = NullHandle, contentH = NullHandle;
     char *searchP, *pathP, *lastP, *inputP;
+    ContentSearchContext *contentCtxP = (void*)0;
     TextReference text;
     dword length;
+    word booleans;
     DiskHandle diskH;
 
     searchH = MemAlloc(MAX_INPUT_LEN + 3, HF_DYNAMIC, HAF_ZERO_INIT);
@@ -293,6 +325,15 @@ void UpdateUIForSearchEnd()
     length = @call FFSearchText::MSG_VIS_TEXT_GET_TEXT_RANGE(0, text, length, 0L);
     if (!length) goto done;
 
+    /* Read the content search option before wrapping inputP with wildcards. */
+    booleans = @call FFSearchOptionsGroup::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
+    if (booleans & FFSO_CONTENTS) {
+        contentH = MemAlloc(sizeof(ContentSearchContext), HF_DYNAMIC, HAF_ZERO_INIT);
+        if (!contentH) goto done;
+        contentCtxP = MemLock(contentH);
+        InitContentSearch(contentCtxP, inputP, (word)length);
+    }
+
     *searchP = '*';
     if (*inputP == '*') searchP = inputP;
     lastP = inputP + (word)length;
@@ -306,9 +347,10 @@ void UpdateUIForSearchEnd()
         @call FFSearchResult::MSG_FFRL_CLEAN_LIST();
     }
     @call FFSearchResult::MSG_FFRL_CLEAN_SAVED_LIST();
-    RecursiveSearch(searchP, diskH, pathP);
+    RecursiveSearch(searchP, diskH, pathP, contentCtxP);
 
 done:
+    if (contentH) MemFree(contentH);
     if (searchH) MemFree(searchH);
     if (pathH) MemFree(pathH);
     UpdateUIForSearchEnd();
@@ -608,6 +650,69 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
     return;
 } /* End of MSG_FFS_UPDATE_UI_CURRENT_PATH */
 
+/*
+ * Throttle progress updates to FFStatus so scanning stays fast.
+ * Shows the tail of long paths so the deepest folder or file name stays visible.
+ */
+static void _pascal UpdateSearchStatus(const char *pathP, const char *itemP,
+                                       dword bytesScanned)
+{
+    dword now;
+    word itemLen, prefixLen, copyLen, pathLen, available;
+    char statusBuf[STATUS_BUF_SIZE], unit[5];
+    char *prefixP;
+
+    if (stopSearchFlag || !itemP) {
+        return;
+    }
+
+    now = TimerGetCount();
+    if ((dword)(now - g_lastStatusTick) < STATUS_UPDATE_TICKS) {
+        return;
+    }
+    g_lastStatusTick = now;
+
+    LockStrings();
+    prefixP = LMemDeref(@SearchStr);
+    prefixLen = strlen(prefixP);
+    if (prefixLen > 24) {
+        prefixLen = 24;
+    }
+    memcpy(statusBuf, prefixP, prefixLen);
+
+    statusBuf[prefixLen++] = ' ';
+    itemLen = strlen(itemP);
+    copyLen = itemLen;
+    if (copyLen > STATUS_NAME_MAX) {
+        copyLen = STATUS_NAME_MAX;
+        itemP += itemLen - copyLen;
+    }
+    /* Use the remaining space for the end of the directory path. */
+    available = STATUS_NAME_MAX - copyLen;
+    if (*pathP && available) {
+        pathLen = strlen(pathP);
+        if (pathP[pathLen - 1] == '\\') pathLen--;
+        available--;
+        if (available > pathLen) available = pathLen;
+        memcpy(statusBuf + prefixLen, pathP + pathLen - available, available);
+        prefixLen += available;
+        statusBuf[prefixLen++] = '\\';
+    }
+    memcpy(statusBuf + prefixLen, itemP, copyLen);
+    statusBuf[prefixLen + copyLen] = '\0';
+
+    if (bytesScanned >= 1024UL) {
+        /* Allow seven digits and four characters for the unit. */
+        strncpy(unit, LMemDeref(@FFSizeUnit), sizeof(unit) - 1);
+        unit[sizeof(unit) - 1] = 0;
+        sprintf(statusBuf + prefixLen + copyLen, " (%lu %s)",
+                bytesScanned >> 10, unit);
+    }
+    UnlockStrings();
+
+    @call FFStatus::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(statusBuf, VUM_NOW);
+}
+
 /***********************************************************************
  *                    RecursiveSearch
  ***********************************************************************
@@ -631,19 +736,23 @@ static DiskHandle _pascal GetSearchFolder(char *pathP)
  *					reducing the number of accls to FileEnum
  ***********************************************************************/
 void RecursiveSearch(const char *searchText, DiskHandle pathToken,
-                     const char *relativePath)
+                     const char *relativePath,
+                     ContentSearchContext *contentCtxP)
 {
     FileEnumParams params;
     MemHandle batchH;
     FENameAndAttr *entryP;
     char *subdirP;
     word numFound, numExtra, index, pathLength, prefixLength;
+    Boolean matched;
     MemHandle subdirH = NullHandle;
 
     if (stopSearchFlag) return;
 
     FilePushDir();
     if (!FileSetCurrentPath(pathToken, relativePath)) goto done;
+
+    UpdateSearchStatus("", relativePath[0] ? relativePath : "\\", 0UL);
 
     memset(&params, 0, sizeof(params));
     params.FEP_searchFlags = FFinderUserIntro ? FILE_ENUM_ALL_FILE_TYPES
@@ -668,7 +777,17 @@ void RecursiveSearch(const char *searchText, DiskHandle pathToken,
                 continue;
             }
 
-            if (IsStringMatched(entryP->FENAA_name, searchText) &&
+            UpdateSearchStatus(relativePath, entryP->FENAA_name, 0UL);
+
+            /* Skip reading the file when its name already matches. */
+            matched = IsStringMatched(entryP->FENAA_name, searchText);
+            if (!matched && contentCtxP &&
+                !(entryP->FENAA_attr & (FA_SUBDIR | FA_LINK | FA_VOLUME))) {
+                matched = FileContainsText(relativePath, entryP->FENAA_name,
+                                           contentCtxP);
+            }
+
+            if (matched && !stopSearchFlag &&
                 @call FFSearchResult::MSG_FFRL_ADD_MONIKER(searchResultCnt,
                     entryP->FENAA_attr, entryP->FENAA_name, pathToken,
                     relativePath) == NO_ERROR_RETURNED) {
@@ -690,7 +809,7 @@ void RecursiveSearch(const char *searchText, DiskHandle pathToken,
                 if (prefixLength > pathLength) subdirP[pathLength] = '\\';
             }
             strcpy(subdirP + prefixLength, entryP->FENAA_name);
-            RecursiveSearch(searchText, pathToken, subdirP);
+            RecursiveSearch(searchText, pathToken, subdirP, contentCtxP);
         }
 
         MemUnlock(batchH);
@@ -706,6 +825,200 @@ done:
     if (subdirH) MemFree(subdirH);
     FilePopDir();
 } /* End of RecursiveSearch */
+
+#ifdef __HIGHC__
+#pragma Code("CONTENTSEARCH");
+#endif
+#ifdef __BORLANDC__
+#pragma codeseg CONTENTSEARCH_TEXT
+#endif
+#ifdef __WATCOMC__
+#pragma code_seg("CONTENTSEARCH_TEXT")
+#endif
+
+/*
+ * Build a 256-byte lowercase table and store the folded literal query.
+ * LocalDowncaseString stops at zero bytes, so fold entries 1..255 in one call.
+ */
+static void _pascal InitContentSearch(ContentSearchContext *ctxP,
+                                      const char *queryP, word queryLen)
+{
+    word i;
+
+    ctxP->CSC_foldMap[0] = 0;
+    for (i = 1; i < 256; i++) {
+        ctxP->CSC_foldMap[i] = (byte)i;
+    }
+    LocalDowncaseString((char *)(ctxP->CSC_foldMap + 1), 255);
+
+    ctxP->CSC_needleLen = queryLen;
+    for (i = 0; i < queryLen; i++) {
+        ctxP->CSC_needle[i] = ctxP->CSC_foldMap[(byte)queryP[i]];
+    }
+    ctxP->CSC_needle[queryLen] = 0;
+}
+
+static word _pascal BoundedStrLen(const char *strP, word maxLen)
+{
+    word len = 0;
+
+    while (len < maxLen && strP[len]) {
+        len++;
+    }
+    return len;
+}
+
+/*
+ * Search a raw byte buffer for a folded needle. This handles zero bytes inside
+ * binary files and native PC/GEOS files.
+ */
+static Boolean _pascal FindFoldedBytes(const byte *dataP, word dataLen,
+                                       const byte *needleP, word needleLen,
+                                       const byte *foldMapP)
+{
+    word i, j, limit;
+    byte firstByte;
+
+    if (!needleLen || dataLen < needleLen) {
+        return FALSE;
+    }
+
+    firstByte = needleP[0];
+    limit = dataLen - needleLen;
+    for (i = 0; i <= limit; i++) {
+        if (foldMapP[dataP[i]] != firstByte) {
+            continue;
+        }
+        for (j = 1; j < needleLen; j++) {
+            if (foldMapP[dataP[i + j]] != needleP[j]) {
+                break;
+            }
+        }
+        if (j == needleLen) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***********************************************************************
+ *                    FileContainsText
+ ***********************************************************************
+ *
+ * SYNOPSIS:    Scan a file's GEOS header text fields and raw body bytes
+ *              for a case-insensitive literal substring.
+ *
+ * PARAMETERS:  pathP     - directory for the status display
+ *              fileNameP - name of the file in the current directory
+ *              ctxP      - reusable scan buffers and folded search text
+ *
+ * RETURN:      TRUE if the text is found, FALSE otherwise or on error
+ *
+ * STRATEGY:    Open the file read-only with FILE_DENY_NONE so active
+ *              files can be read when allowed. Check FEA_USER_NOTES and
+ *              FEA_NOTICE first because FileOpen seeks past the header
+ *              of modern GEOS files. Then scan the file body in chunks
+ *              with needleLen - 1 overlap bytes between reads.
+ *
+ * REVISION HISTORY:
+ *      Name            Date            Description
+ *      ----            ----            -----------
+ *      Codex/MeyerK    1/1/2027        Initial version
+ *
+ ***********************************************************************/
+static Boolean _pascal FileContainsText(const char *pathP, const char *fileNameP,
+                                        ContentSearchContext *ctxP)
+{
+    FileHandle fileH;
+    FileExtAttrDesc attrs[2];
+    word notesLen, noticeLen, bytesRead, totalLen, carry;
+    dword bytesScanned = 0UL;
+    Boolean found = FALSE;
+
+    if (stopSearchFlag) {
+        return FALSE;
+    }
+
+    fileH = FileOpen(fileNameP, FILE_ACCESS_R | FILE_DENY_NONE);
+    if (!fileH) {
+        return FALSE;
+    }
+
+    /* Check GEOS user notes and copyright notice before scanning the body. */
+    memset(ctxP->CSC_userNotes, 0, sizeof(ctxP->CSC_userNotes));
+    memset(ctxP->CSC_notice, 0, sizeof(ctxP->CSC_notice));
+    attrs[0].FEAD_attr = FEA_USER_NOTES;
+    attrs[0].FEAD_value = ctxP->CSC_userNotes;
+    attrs[0].FEAD_size = sizeof(ctxP->CSC_userNotes);
+    attrs[0].FEAD_name = (void*)0;
+    attrs[1].FEAD_attr = FEA_NOTICE;
+    attrs[1].FEAD_value = ctxP->CSC_notice;
+    attrs[1].FEAD_size = sizeof(ctxP->CSC_notice);
+    attrs[1].FEAD_name = (void*)0;
+
+    if (!FileGetHandleExtAttributes(fileH, FEA_MULTIPLE, attrs, 2)) {
+        notesLen = BoundedStrLen(ctxP->CSC_userNotes,
+                                 sizeof(ctxP->CSC_userNotes));
+        if (FindFoldedBytes((const byte *)ctxP->CSC_userNotes, notesLen,
+                            ctxP->CSC_needle, ctxP->CSC_needleLen,
+                            ctxP->CSC_foldMap)) {
+            found = TRUE;
+            goto done;
+        }
+
+        noticeLen = BoundedStrLen(ctxP->CSC_notice, sizeof(ctxP->CSC_notice));
+        if (FindFoldedBytes((const byte *)ctxP->CSC_notice, noticeLen,
+                            ctxP->CSC_needle, ctxP->CSC_needleLen,
+                            ctxP->CSC_foldMap)) {
+            found = TRUE;
+            goto done;
+        }
+    }
+
+    carry = 0;
+    while (!stopSearchFlag) {
+        bytesRead = FileRead(fileH, ctxP->CSC_buf + carry, SCAN_READ_SIZE, FALSE);
+        if (stopSearchFlag || bytesRead == (word)-1 || bytesRead == 0) {
+            break;
+        }
+
+        totalLen = carry + bytesRead;
+        if (FindFoldedBytes(ctxP->CSC_buf, totalLen,
+                            ctxP->CSC_needle, ctxP->CSC_needleLen,
+                            ctxP->CSC_foldMap)) {
+            found = TRUE;
+            break;
+        }
+
+        if (bytesRead < SCAN_READ_SIZE) {
+            break;
+        }
+
+        bytesScanned += bytesRead;
+        UpdateSearchStatus(pathP, fileNameP, bytesScanned);
+
+        /* Keep trailing bytes so matches crossing a read boundary are found. */
+        /* A full read is longer than the maximum search text. */
+        carry = ctxP->CSC_needleLen - 1;
+        if (carry) {
+            memmove(ctxP->CSC_buf, ctxP->CSC_buf + totalLen - carry, carry);
+        }
+    }
+
+done:
+    FileClose(fileH, FALSE);
+    return found;
+}
+
+#ifdef __HIGHC__
+#pragma Code("MAINCODE");
+#endif
+#ifdef __BORLANDC__
+#pragma codeseg MAINCODE
+#endif
+#ifdef __WATCOMC__
+#pragma code_seg()
+#endif
 
 /***********************************************************************
  *		MSG_FFRL_QUERY_MONIKER for FFResultListClass

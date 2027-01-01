@@ -145,12 +145,13 @@
 
 @object GenInteractionClass FFWhatGroup = {
     GI_visMoniker = "Search For ... ";
-    GI_comp = @FFSearchText;
+    GI_comp = @FFSearchText, @FFSearchOptionsGroup;
 
     HINT_DRAW_IN_BOX;
     HINT_TOOLBOX;
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
-    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_CENTER_CHILDREN_VERTICALLY;
     HINT_PLACE_MONIKER_TO_LEFT;
 }
 
@@ -167,6 +168,19 @@
     HINT_INITIAL_SIZE = { SST_AVG_CHAR_WIDTHS | 20, 0, 0 };
 
     HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+}
+
+/*
+ *  Optional full-text search toggle at the end of the search bar.
+ */
+@object GenBooleanGroupClass FFSearchOptionsGroup = {
+    GI_comp = @FFSearchContentsOption;
+    GBGI_selectedBooleans = 0;
+}
+
+@object GenBooleanClass FFSearchContentsOption = {
+    GI_visMoniker = 't', "Search file contents";
+    GBI_identifier = FFSO_CONTENTS;
 }
 
 @object GenInteractionClass FFWhereGroup = {
@@ -604,5 +618,7 @@
 @chunk TCHAR FFDocOpenErr[] = "This document cannot be opened from File Finder, because of a problem with the associated program.  Try opening the file from within its associated program.";
 @localize {"error message when there is an IACP error opening the associated app"};
 
+@chunk TCHAR FFSizeUnit[] = "KB";
+@localize {"Unit for kilobytes in the search status. Use at most four characters."};
 
 @end STRINGS;
