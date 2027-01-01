@@ -1050,8 +1050,8 @@ done:
 	char*			finalPath;
 	char*			docPath;
 	ResultEntry		*entry;
-	word			itemSize, zero, cnt, len;
-	FileAttrs 		attr;
+	word			itemSize, zero, len;
+	FileAttrs 		attr, fileType;
 	DiskHandle 		diskh;
 
 	optr					moniker;
@@ -1059,7 +1059,7 @@ done:
 	MemHandle				monikBlock = NullHandle;
 	ChunkHandle				monikChunk = NullChunk;
 	word					monikSize = 0;
-	Boolean					isMoniker = FALSE;
+	Boolean                 haveToken = FALSE;
 	DisplayScheme			ds;
 	GeodeToken				tok;
 	TCHAR*					ext = 0;
@@ -1069,9 +1069,9 @@ done:
 
 	ObjLockObjBlock(HandleOf(@ListMoniker));
 
-	if (@self->FFRL_monikerChunk &&	(cnt = ChunkArrayGetCountHandles(HandleOf(@ListMoniker), @self->FFRL_monikerChunk)) > 0)
-	{
-		EC( if (item >= cnt) FatalError(1); )
+    if (@self->FFRL_monikerChunk &&
+        item < ChunkArrayGetCountHandles(HandleOf(@ListMoniker),
+                                         @self->FFRL_monikerChunk)) {
 		/*
 		* Get the search result.  Remember, the first byte is the
 		* standard path token.  The following bytes are the tail path.
@@ -1091,11 +1091,16 @@ done:
                              name)) {
             ((char *)entry)[zero] = safe;
             MemUnlock(HandleOf(@ListMoniker));
+            @call self::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, name);
             return;
         }
         ((char *)entry)[zero] = safe;
 
-		if (entry->RE_pathToken == SP_TOP || entry->RE_pathToken == SP_NOT_STANDARD_PATH)
+        fileType = entry->RE_fileType;
+        diskh = entry->RE_pathToken;
+        MemUnlock(HandleOf(@ListMoniker));
+
+        if (diskh == SP_TOP || diskh == SP_NOT_STANDARD_PATH)
 		{
 			endOfPath = resolved;
 			diskh = FileResolveStandardPath(
@@ -1117,6 +1122,16 @@ done:
 			finalPath = fullPath;
 		}
 
+        /* Get the token before shortening the path for display. */
+        if (!(fileType & FA_SUBDIR)) {
+            haveToken = !FileGetPathExtAttributes(finalPath, FEA_TOKEN, &tok,
+                                                   sizeof(tok)) && tok.GT_chars[0];
+            if (!haveToken) {
+                ext = strrchr(name, '.');
+                haveToken = ext && ext[1] && CheckDOSFileType(ext + 1, &tok);
+            }
+        }
+
 		/*
 		*  Now we only show the path below the current path in file
 		*  selector(if search), or Document, Desktop, or A:(if Recent)
@@ -1135,9 +1150,7 @@ done:
 				*  truncate the beginning and add "...".
 				*/
 				len = len - 60;
-				finalPath[len] = '.';
-				finalPath[len+1] = '.';
-				finalPath[len+2] = '.';
+                memcpy(finalPath + len, "...", 3);
 			}
 			else
 			{
@@ -1158,9 +1171,7 @@ done:
 			else if ((len = strlen(finalPath)) > 60)
 			{
 				len = len - 60;
-				finalPath[len] = '.';
-				finalPath[len+1] = '.';
-				finalPath[len+2] = '.';
+                memcpy(finalPath + len, "...", 3);
 			}
 			else
 			{
@@ -1168,30 +1179,20 @@ done:
 			}
 		} /* end of WLD_RECENT */
 
-		if (entry->RE_fileType & FA_SUBDIR)
+		if (fileType & FA_SUBDIR)
 		{
 			iconMoniker = @FolderMoniker;
 		}
 		else
 		{
-			iconMoniker = @FileMoniker; // set default, now let's see if we find something more fitting
-
-			if (FileGetPathExtAttributes(finalPath, FEA_TOKEN, &tok, sizeof(GeodeToken)) != 0)
-			{
-				ext = strrchr(finalPath, '.') + 1;
-				if (ext)
-				{
-					(void) CheckDOSFileType(ext, &tok);
-				}
-			}
-
-			monikBlock = MemAllocLMem(LMEM_TYPE_GENERAL, 0);
+            iconMoniker = @FileMoniker;
+            if (haveToken) monikBlock = MemAllocLMem(LMEM_TYPE_GENERAL, 0);
 			if (monikBlock)
 			{
 				MemLock(monikBlock);
 
 				@call GeodeGetAppObject(0)::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
-				isMoniker =	TokenLoadMonikerChunk(
+				TokenLoadMonikerChunk(
 						TOKEN_CHARS(tok.GT_chars[0],tok.GT_chars[1],tok.GT_chars[2],tok.GT_chars[3]),
 						tok.GT_manufID,
 						ds.DS_displayType,	/* type of display for token */
@@ -1218,7 +1219,7 @@ done:
 			}
 		}
 
-		// the C version of UserCreateIconTextMoniker expects the icon moniker in an LMEM-Heap
+        /* The icon must be in an LMem block. */
 		if (finalPath[len] == '\\') len++;
 		moniker = UserCreateIconTextMoniker(
 			(optr)(finalPath + len),
@@ -1232,9 +1233,9 @@ done:
 
 		if (monikBlock) MemFree(monikBlock);
 		LMemFree(moniker);
+    } else {
+        MemUnlock(HandleOf(@ListMoniker));
     }
-
-    MemUnlock(HandleOf(@ListMoniker));
 } /* End of MSG_DM_GET_MEANING_MONIKER.	*/
 
 
@@ -1446,26 +1447,16 @@ GetToken(TCHAR *p, GeodeToken *token)
     if (!*p || *p == '\r') {
 	return(NULL);
     }
-    /*
-     * skip the leading quote
-     */
-    EC_ERROR_IF(*p != '"', 1);
-    p++;
-
-    for (i = 0; i<4; i++) {
-	token->GT_chars[i] = *p;
-	p++;
+    /* Require a four-character token and a manufacturer ID. */
+    if (*p++ != '"') return (void*)0;
+    for (i = 0; i < 4; i++) {
+        if (!*p) return (void*)0;
+        token->GT_chars[i] = *p++;
     }
-    /*
-     * skip the trailing quote and comma
-     */
-    EC_ERROR_IF(*p != '"', 1);
-    p++;
-    EC_ERROR_IF(*p != ',', 1);
-    p++;
-    /*
-     * get the manufacturer ID
-     */
+    if (*p++ != '"' || *p++ != ',' || *p < '0' || *p > '9') {
+        return (void*)0;
+    }
+
     id = 0;
     while (*p >= '0' && *p <= '9') {
 	id = 10 * id + *p - '0';
@@ -1484,18 +1475,15 @@ _pascal CheckFileTypeCB(const char *stringSection, word foo, void *enumData)
     /*
      * find the extension to check against
      */
-    p1 = strchr(stringSection, '.')+1;
-    if (!LocalCmpStringsNoCase(p1, cfts->CFTS_ext, 3)) {
-	/*
-	 * the extension matches -- get the icon token and the app token
-	 */
-	p1 = strchr(p1, '=')+1;
-	p1 = GetToken(p1, cfts->CFTS_token);  /* icon token */
-	p1 = GetToken(p1, cfts->CFTS_token);  /* app token */
-	if (p1) {
-	    return(TRUE);
-	}
-    }
+    p1 = strchr(stringSection, '.');
+    if (!p1 || LocalCmpStringsNoCase(p1 + 1, cfts->CFTS_ext, 3)) return FALSE;
+
+    p1 = strchr(p1, '=');
+    if (!p1) return FALSE;
+
+    /* Some entries have only an icon token. Opening needs an app token. */
+    p1 = GetToken(p1 + 1, cfts->CFTS_token);
+    if (p1 && GetToken(p1, cfts->CFTS_token)) return TRUE;
     return(FALSE);
 }
 
