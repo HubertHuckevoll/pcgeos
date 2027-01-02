@@ -1406,7 +1406,7 @@ prefixCopied:
 						; ds:si = FOIE
 EC <	call	ECCheckFileOperationInfoEntry	>
 
-ND<	mov	cx, ds:[si].FR_desktopInfo.DI_objectType ; cx = file's WOT >
+ND<	push	ds, si			>	; save the folder record
 
 CheckHack< offset FR_name eq 0>
 	add	si, offset FR_name
@@ -1414,10 +1414,8 @@ CheckHack< offset FR_name eq 0>
 	segmov	ds, es, si			; ds:si = complete dest. path
 	lea	si, ss:[dropOnFolderPathname]
 
-ND<	cmp	cx, WOT_DRIVE	; cx holds the file's WOT from above	>
-ND<	jne	notDriveLink						>
+ND<	pop	es, di			>	; es:di = folder record
 ND<	call	GetDrivesTruePath					>
-ND<notDriveLink:							>
 
 	pop	ax				; retrieve VM block
 gotDestPath:
@@ -1454,14 +1452,13 @@ SYNOPSIS:	Resolve a drive link to the root of its target drive.
 
 CALLED BY:	ProcessDragFileListItem, FileOpenESDI
 
-PASS:		ds:si - path of drive link in a writable PathName buffer
-		dx    - disk handle of drive link
+PASS:		es:di - folder record
+		ds:si - path in a writable PathName buffer
+		dx    - disk handle
 
-RETURN:		ds:si - path of drive root in the same buffer
-		dx    - disk handle of drive root
-
-		If resolution fails, the buffer and DX keep the original
-		link path and disk handle for the caller's error handling.
+RETURN:		For a drive or a folder link to a drive root, return
+		the actual path in the same buffer and the disk in DX.
+		Otherwise, or on error, keep the original path and disk.
 
 DESTROYED:	nothing
 
@@ -1479,8 +1476,18 @@ GetDrivesTruePath	proc	far
 	.enter
 
 	;
-	; Use a heap buffer to keep stack use small.
+	; A copy of a drive icon has type WOT_FOLDER.
 	;
+		mov	cx, es:[di].FR_desktopInfo.DI_objectType
+		cmp	cx, WOT_DRIVE
+		je	resolveLink
+		cmp	cx, WOT_FOLDER
+		jne	done
+		test	es:[di].FR_fileAttrs, mask FA_LINK
+		jz	done
+
+resolveLink:
+		push	cx			; save the object type
 	call	ShellAllocPathBuffer
 
 	;
@@ -1493,13 +1500,22 @@ GetDrivesTruePath	proc	far
 	mov	cx, size PathName
 	call	FileConstructActualPath
 	pop	dx, si			; restore orig. diskhandle and path ptr
-	jc	errorNoCopy
+		pop	cx
+		jc	errorNoCopy
 
 	;
-	; If there was no error, copy the new actual path back over the
-	; original drive link path.  If there was an error, we stick with
-	; the original drive link path.
+	; Keep the link path for ordinary folders. Without the drive
+	; name, a drive root contains only a backslash and a null.
 	;
+		cmp	cx, WOT_DRIVE
+		je	copyPath
+SBCS <		cmp	{word}es:[di], C_BACKSLASH			>
+DBCS <		cmp	{wchar}es:[di], C_BACKSLASH			>
+DBCS <		jne	errorNoCopy					>
+DBCS <		cmp	{wchar}es:[di+2], C_NULL			>
+		jne	errorNoCopy
+
+copyPath:
 	mov	dx, bx			; put new diskhandle in dx
 	segxchg	ds, es
 	xchg	si, di			; swap buffer pointers
@@ -1510,8 +1526,8 @@ GetDrivesTruePath	proc	far
 	xchg	si, di			; swap buffers pointers back again.
 
 errorNoCopy:
-	call	ShellFreePathBuffer
-
+		call	ShellFreePathBuffer
+done:
 	.leave
 	ret
 GetDrivesTruePath	endp
