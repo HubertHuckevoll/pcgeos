@@ -88,7 +88,7 @@ AppSeedRecord;
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "webbox"},
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "bbxcd"},
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "dirlist"},
-    {1, SP_APPLICATION, @FirstRunExtrasFolderName, "ffind"},
+    {1, SP_APPLICATION, @FirstRunExtrasFolderName, "ffinder"},
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "wordmat"},
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "hinv10"},
     {1, SP_APPLICATION, @FirstRunExtrasFolderName, "graphvwr"},
